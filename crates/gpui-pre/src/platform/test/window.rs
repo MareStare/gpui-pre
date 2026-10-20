@@ -775,4 +775,8 @@ impl PlatformWindow for TestWindow {
     fn window_decorations(&self) -> Decorations {
         self.0.lock().decorations
     }
+
+    fn draws_custom_surfaces(&self) -> bool {
+        false
+    }
 }

@@ -82,6 +82,10 @@ version = "=0.3.16"
 optional = true
 package = "gpui-pre-d3d11"
 
+[target.'cfg(target_os = "windows")'.dependencies.gpui_wgpu]
+version = "=0.3.16"
+package = "gpui-pre-wgpu"
+
 [target.'cfg(target_os = "windows")'.dependencies.gpui_util]
 version = "=0.3.16"
 package = "gpui-pre-util"
