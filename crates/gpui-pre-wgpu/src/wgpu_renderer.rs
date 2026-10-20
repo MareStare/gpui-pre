@@ -1,5 +1,6 @@
 // Modified for gpui-pre (snapshot of zed@a36d485): adapt device queues and sRGB detection to wgpu 30.0.1.
-use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+use crate::wgpu_custom_surface::as_wgpu_surface;
+use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext, WgpuSurfaceFrame};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
@@ -68,7 +69,9 @@ struct GlobalParams {
     depth_scale: f32,
     quad_count: u32,
     premultiplied_alpha: u32,
-    pad: u32,
+    /// Whether the opaque pass draws the opaque rectangles, in place of the
+    /// quad pass.
+    opaque_pass: u32,
 }
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -226,11 +229,6 @@ struct WgpuRendererCore {
     transient_attachments: bool,
     adapter_info: wgpu::AdapterInfo,
     depth_texture: Option<DepthTexture>,
-    /// Read by the headless renderer to create its render target.
-    #[cfg(all(
-        not(target_family = "wasm"),
-        any(test, feature = "bench-support", feature = "test-support")
-    ))]
     target_format: wgpu::TextureFormat,
     max_texture_size: u32,
 }
@@ -525,6 +523,37 @@ impl WgpuRenderer {
             needs_redraw: false,
         })
     }
+}
+
+/// Begins a render pass that keeps what the frame holds. The depth buffer
+/// starts clear: only the opaque pass writes it, and a frame that continues
+/// its main pass has no opaque pass.
+fn continue_main_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    frame_view: &wgpu::TextureView,
+    depth_view: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("main_pass_continued"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: frame_view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth_view,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
 }
 
 impl WgpuRendererCore {
@@ -1295,10 +1324,6 @@ impl WgpuRendererCore {
             transient_attachments: context.supports_transient_attachments(),
             adapter_info: context.adapter.get_info(),
             depth_texture: None,
-            #[cfg(all(
-                not(target_family = "wasm"),
-                any(test, feature = "bench-support", feature = "test-support")
-            ))]
             target_format,
             max_texture_size,
         }
@@ -1390,6 +1415,13 @@ impl WgpuRendererCore {
                 )
             })?;
         let depth_scale = quad_depth_scale(scene.quads.len());
+        // Custom surfaces draw outside the main pass with no depth test, so
+        // the quads above them must draw after them, in the order of the
+        // scene.
+        let opaque_pass = !scene
+            .surfaces
+            .iter()
+            .any(|surface| surface.custom.as_ref().and_then(as_wgpu_surface).is_some());
         let globals = GlobalParams {
             viewport_size: [size.width.0 as f32, size.height.0 as f32],
             path_paint_base: instance_bindings.path_tiles.paint_base,
@@ -1397,7 +1429,7 @@ impl WgpuRendererCore {
             depth_scale,
             quad_count: scene.quads.len() as u32,
             premultiplied_alpha: self.resources().pipelines.premultiplied_alpha as u32,
-            pad: 0,
+            opaque_pass: opaque_pass as u32,
         };
         self.resources().queue.write_buffer(
             &self.resources().globals_buffer,
@@ -1447,12 +1479,14 @@ impl WgpuRendererCore {
             });
             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
 
-            self.draw_instances(
-                &instance_bindings.quads,
-                &self.resources().pipelines.opaque_quads,
-                instance_range(0..scene.quads.len()),
-                &mut pass,
-            );
+            if opaque_pass {
+                self.draw_instances(
+                    &instance_bindings.quads,
+                    &self.resources().pipelines.opaque_quads,
+                    instance_range(0..scene.quads.len()),
+                    &mut pass,
+                );
+            }
 
             let viewport_width = size.width.0 as f32;
             let viewport_height = size.height.0 as f32;
@@ -1543,9 +1577,32 @@ impl WgpuRendererCore {
                             &mut pass,
                         )?;
                     }
-                    // Surfaces are macOS-only for video playback and are not
-                    // implemented by the WGPU renderer.
-                    PrimitiveBatch::Surfaces(_surfaces) => {}
+                    PrimitiveBatch::Surfaces(range) => {
+                        let custom = scene.surfaces[range].iter().filter_map(|surface| {
+                            let content = as_wgpu_surface(surface.custom.as_ref()?)?;
+                            Some((surface, content))
+                        });
+                        let mut custom = custom.peekable();
+                        if custom.peek().is_none() {
+                            continue;
+                        }
+                        drop(pass);
+                        for (surface, content) in custom {
+                            let resources = self.resources();
+                            content.draw(WgpuSurfaceFrame {
+                                device: &resources.device,
+                                queue: &resources.queue,
+                                encoder: &mut encoder,
+                                target: frame_view,
+                                target_format: self.target_format,
+                                target_size: size,
+                                bounds: surface.bounds,
+                                content_mask: surface.content_mask.bounds,
+                            });
+                        }
+                        pass = continue_main_pass(&mut encoder, frame_view, depth_view);
+                        pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+                    }
                     // Native views are only composited by the Metal renderer.
                     PrimitiveBatch::NativeViews(_) => {}
                 }
