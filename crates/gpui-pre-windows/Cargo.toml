@@ -75,6 +75,10 @@ version = "=0.3.14"
 default-features = false
 package = "gpui-pre"
 
+[target.'cfg(target_os = "windows")'.dependencies.gpui_wgpu]
+version = "=0.3.14"
+package = "gpui-pre-wgpu"
+
 [target.'cfg(target_os = "windows")'.dependencies.gpui_util]
 version = "=0.3.14"
 package = "gpui-pre-util"
