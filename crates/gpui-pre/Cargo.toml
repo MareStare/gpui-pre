@@ -52,6 +52,7 @@ zed-rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4"
 [features]
 bench = ["bench-support"]
 bench-support = [
+    "headless",
     "profiler",
     "dep:criterion",
     "dep:bench_metrics",
@@ -63,6 +64,7 @@ default = [
     "windows-manifest",
 ]
 font-kit = []
+headless = []
 hot-reload = [
     "dep:async-tungstenite",
     "dep:dioxus-cli-config",
@@ -77,6 +79,7 @@ screen-capture = ["scap"]
 stacker = ["dep:stacksafe"]
 test-support = [
     "bench_metrics?/test-support",
+    "headless",
     "collections/test-support",
     "http_client/test-support",
     "wayland",
