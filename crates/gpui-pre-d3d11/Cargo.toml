@@ -32,10 +32,7 @@ zed-version = "0.1.0"
 zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
 
 [features]
-test-support = [
-    "gpui/test-support",
-    "dep:image",
-]
+test-support = ["gpui/test-support"]
 
 [lib]
 name = "gpui_d3d11"
@@ -76,7 +73,6 @@ features = [
     "tiff",
     "webp",
 ]
-optional = true
 default-features = false
 
 [target.'cfg(target_os = "windows")'.dependencies.itertools]
