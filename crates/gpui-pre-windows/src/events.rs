@@ -1354,7 +1354,12 @@ impl WindowsWindowInner {
         let graphics = lparam.0 as *const GraphicsSession;
         // The sender keeps the graphics handle alive for the synchronous message.
         let graphics = unsafe { &*graphics };
-        if let Err(err) = self.state.renderer.borrow_mut().handle_device_lost(graphics) {
+        if let Err(err) = self
+            .state
+            .renderer
+            .borrow_mut()
+            .handle_device_lost(graphics)
+        {
             panic!("Device lost: {err}");
         }
         // Make sure the first `draw_window` after recovery (whether it comes
