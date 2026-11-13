@@ -13,14 +13,14 @@
 
 use super::{
     ClickState, WaylandClientStatePtr,
+    image_cursor::{CursorBuffers, CursorDevice, CursorSurface, CursorTarget},
     serial::{SerialKind, SerialTracker},
-    to_shape,
     window::WaylandWindowStatePtr,
 };
 use crate::linux::Globals;
 use collections::HashMap;
 use gpui::{
-    CursorStyle, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    CursorRequest, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     PenEvent, Pixels, PlatformInput, Point, point, px,
 };
 use wayland_backend::{client::ObjectId, protocol::WEnum};
@@ -52,7 +52,10 @@ pub(super) struct TabletContext<'a> {
     pub globals: &'a Globals,
     pub windows: &'a HashMap<ObjectId, WaylandWindowStatePtr>,
     pub serial_tracker: &'a mut SerialTracker,
-    pub cursor_style: CursorStyle,
+    pub cursor_buffers: &'a mut CursorBuffers,
+
+    /// The cursor of the windows. None until a window sets one.
+    pub cursor: Option<&'a CursorRequest>,
 }
 
 /// The tablet seat of the client and its tools.
@@ -100,10 +103,10 @@ impl Tablets {
         }
     }
 
-    /// Shows `style` as the cursor of each tool near a window.
-    pub(crate) fn set_cursor_style(&self, style: CursorStyle) {
+    /// Shows `cursor` as the cursor of each tool near a window.
+    pub(crate) fn set_cursor(&self, cursor: &CursorRequest, buffers: &mut CursorBuffers) {
         for tool in self.tools.values() {
-            tool.set_cursor_style(style);
+            tool.set_cursor(cursor, buffers);
         }
     }
 }
@@ -112,6 +115,9 @@ impl Tablets {
 struct TabletTool {
     tool: ZwpTabletToolV2,
     cursor_shape_device: Option<WpCursorShapeDeviceV1>,
+
+    /// A surface takes the cursor role of one device only.
+    cursor_surface: CursorSurface,
     window: Option<WaylandWindowStatePtr>,
 
     /// The serial of the last `proximity_in`. The cursor requests need it.
@@ -130,6 +136,7 @@ impl TabletTool {
                 .cursor_shape_manager
                 .as_ref()
                 .map(|manager| manager.get_tablet_tool_v2(&tool, qh, ())),
+            cursor_surface: CursorSurface::new(globals),
             tool,
             window: None,
             enter_serial: 0,
@@ -137,12 +144,17 @@ impl TabletTool {
         }
     }
 
-    fn set_cursor_style(&self, style: CursorStyle) {
-        if self.window.is_some()
-            && let Some(device) = &self.cursor_shape_device
-        {
-            device.set_shape(self.enter_serial, to_shape(style));
-        }
+    fn set_cursor(&self, cursor: &CursorRequest, buffers: &mut CursorBuffers) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let target = CursorTarget {
+            device: CursorDevice::TabletTool(&self.tool),
+            shape_device: self.cursor_shape_device.as_ref(),
+            serial: self.enter_serial,
+            scale: &|| window.primary_output_scale(),
+        };
+        self.cursor_surface.show_cursor(cursor, buffers, target);
     }
 
     fn destroy(&self) {
@@ -186,10 +198,9 @@ enum Step {
         position: Point<Pixels>,
         click_count: usize,
     },
-    Exit {
-        position: Point<Pixels>,
-        pressed: Option<MouseButton>,
-    },
+
+    /// The tool left. It released its buttons before.
+    Exit(Point<Pixels>),
 }
 
 /// The state of a tool that its frames change.
@@ -255,10 +266,7 @@ impl ToolState {
             }
             self.near = false;
             steps.push(Step::Pen(PenEvent::Leave));
-            steps.push(Step::Exit {
-                position: self.position,
-                pressed: None,
-            });
+            steps.push(Step::Exit(self.position));
             steps.push(Step::Hover(false));
         }
         steps
@@ -360,7 +368,8 @@ impl Dispatch<ZwpTabletToolV2, ()> for WaylandClientStatePtr {
                 entry.window = Some(window);
                 entry.enter_serial = serial;
                 pending.proximity_in = true;
-                entry.set_cursor_style(context.cursor_style);
+                let cursor = context.cursor.cloned().unwrap_or_default();
+                entry.set_cursor(&cursor, context.cursor_buffers);
                 None
             }
             zwp_tablet_tool_v2::Event::ProximityOut => {
@@ -477,9 +486,9 @@ impl WaylandClientStatePtr {
                     modifiers,
                     click_count,
                 }),
-                Step::Exit { position, pressed } => PlatformInput::MouseExited(MouseExitEvent {
+                Step::Exit(position) => PlatformInput::MouseExited(MouseExitEvent {
                     position,
-                    pressed_button: pressed,
+                    pressed_button: None,
                     modifiers,
                 }),
             };
@@ -668,10 +677,7 @@ mod tests {
                 release(MouseButton::Left),
                 release(MouseButton::Right),
                 Step::Pen(PenEvent::Leave),
-                Step::Exit {
-                    position: at(1.0, 2.0),
-                    pressed: None
-                },
+                Step::Exit(at(1.0, 2.0)),
                 Step::Hover(false),
             ]
         );
