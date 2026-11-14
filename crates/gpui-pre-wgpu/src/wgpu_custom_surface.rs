@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui::{Bounds, CustomSurface, DevicePixels, ScaledPixels, Size};
+use gpui::{Bounds, CustomSurface, DevicePixels, PaintSurface, ScaledPixels, Size, SurfaceContent};
 
 /// Draws a custom surface into the frame of the wgpu renderer.
 pub trait WgpuSurface: Send + Sync + 'static {
@@ -33,6 +33,11 @@ pub fn wgpu_custom_surface(surface: Arc<dyn WgpuSurface>) -> CustomSurface {
     Arc::new(surface)
 }
 
-pub(crate) fn as_wgpu_surface(content: &CustomSurface) -> Option<&Arc<dyn WgpuSurface>> {
-    content.downcast_ref()
+/// The content of a surface that this renderer draws with code outside it.
+pub(crate) fn as_wgpu_surface(surface: &PaintSurface) -> Option<&Arc<dyn WgpuSurface>> {
+    match &surface.content {
+        SurfaceContent::Custom(content) => content.downcast_ref(),
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        SurfaceContent::ImageBuffer(_) => None,
+    }
 }
