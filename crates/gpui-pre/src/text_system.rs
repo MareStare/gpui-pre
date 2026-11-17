@@ -4,7 +4,7 @@ mod line;
 mod line_layout;
 mod line_wrapper;
 #[cfg(any(test, feature = "test-support"))]
-pub mod weight_conformance;
+pub mod variable_font_conformance;
 
 pub use font_fallbacks::*;
 pub use font_features::*;
@@ -1063,6 +1063,13 @@ impl FontWeight {
         Self::EXTRA_BOLD,
         Self::BLACK,
     ];
+
+    /// The weight of a weight axis from `min` to `max` nearest to this weight, in whole
+    /// units. A malformed axis with `min` above `max` gives `max`.
+    pub fn nearest_on_axis(self, min: f32, max: f32) -> u16 {
+        // `f32::clamp` panics when `min` is above `max`.
+        self.0.max(min).min(max).round() as u16
+    }
 }
 
 impl schemars::JsonSchema for FontWeight {
