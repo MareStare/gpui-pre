@@ -1361,11 +1361,9 @@ impl WindowsWindowInner {
         let graphics = lparam.0 as *const GraphicsSession;
         // The sender keeps the graphics handle alive for the synchronous message.
         let graphics = unsafe { &*graphics };
-        if let Err(err) = self
-            .state
-            .renderer
-            .borrow_mut()
-            .handle_device_lost(graphics)
+        // The wgpu renderer has its own device and recovers it when it draws.
+        if let Some(renderer) = self.state.renderer.borrow_mut().native_mut()
+            && let Err(err) = graphics.recover_renderer(&mut renderer.0)
         {
             panic!("Device lost: {err}");
         }
@@ -1416,7 +1414,9 @@ impl WindowsWindowInner {
         if force_render {
             // Re-enable drawing after a device loss recovery. The forced render
             // will rebuild the scene with fresh atlas textures.
-            self.state.renderer.borrow_mut().mark_drawable();
+            if let Some(renderer) = self.state.renderer.borrow_mut().native_mut() {
+                renderer.0.mark_drawable();
+            }
         }
         let (signal_at, signal_source) = self.state.frame_signal.take().map_or(
             (None, FrameRequestSource::NativeCallback),

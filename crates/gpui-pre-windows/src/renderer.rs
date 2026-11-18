@@ -18,7 +18,7 @@ use crate::{
 pub(crate) type WindowRenderer = gpui_wgpu::WindowRenderer<Direct3D11>;
 
 /// The Direct3D 11 renderer of a window.
-pub(crate) struct Direct3D11(GraphicsRenderer);
+pub(crate) struct Direct3D11(pub(crate) GraphicsRenderer);
 
 impl NativeRenderer for Direct3D11 {
     const NAME: &'static str = "dx11";
@@ -28,6 +28,10 @@ impl NativeRenderer for Direct3D11 {
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.0.sprite_atlas()
+    }
+
+    fn resize(&mut self, size: Size<DevicePixels>) {
+        self.0.resize(size);
     }
 }
 
@@ -75,10 +79,6 @@ pub(crate) trait WindowRendererExt {
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<gpui::PendingImage>;
     fn gpu_specs(&self) -> Result<GpuSpecs>;
-    fn update_transparency(&mut self, transparent: bool);
-    fn resize(&mut self, size: Size<DevicePixels>) -> Result<()>;
-    fn handle_device_lost(&mut self, graphics: &GraphicsSession) -> Result<()>;
-    fn mark_drawable(&mut self);
 }
 
 impl WindowRendererExt for WindowRenderer {
@@ -117,44 +117,6 @@ impl WindowRendererExt for WindowRenderer {
                 .gpu_specs()
                 .context("GPU resources released"),
             Self::Native(renderer) => renderer.0.gpu_specs(),
-        }
-    }
-
-    fn update_transparency(&mut self, transparent: bool) {
-        match self {
-            // The swapchain of a window handle often offers only an opaque alpha mode.
-            // The window then stays opaque.
-            Self::Wgpu { renderer, .. } => renderer.renderer_mut().update_transparency(transparent),
-            // The renderer takes the background appearance at each frame.
-            Self::Native(_) => {}
-        }
-    }
-
-    fn resize(&mut self, size: Size<DevicePixels>) -> Result<()> {
-        match self {
-            Self::Wgpu { renderer, .. } => {
-                renderer.renderer_mut().update_drawable_size(size);
-                Ok(())
-            }
-            Self::Native(renderer) => {
-                renderer.0.resize(size);
-                Ok(())
-            }
-        }
-    }
-
-    fn handle_device_lost(&mut self, graphics: &GraphicsSession) -> Result<()> {
-        match self {
-            // The wgpu renderer has its own device and recovers it in `draw`.
-            Self::Wgpu { .. } => Ok(()),
-            Self::Native(renderer) => graphics.recover_renderer(&mut renderer.0),
-        }
-    }
-
-    fn mark_drawable(&mut self) {
-        match self {
-            Self::Wgpu { .. } => {}
-            Self::Native(renderer) => renderer.0.mark_drawable(),
         }
     }
 }
