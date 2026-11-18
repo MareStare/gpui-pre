@@ -1626,6 +1626,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Keeps the focus that a tab step reveals `padding` inside each edge
+    /// of this element that scrolls, as `scroll-padding` in CSS.
+    fn scroll_padding(mut self, padding: Pixels) -> Self {
+        self.interactivity().scroll_padding = padding;
+        self
+    }
+
     /// Track the scroll state of this element with the given handle.
     fn anchor_scroll(mut self, scroll_anchor: Option<ScrollAnchor>) -> Self {
         self.interactivity().scroll_anchor = scroll_anchor;
@@ -2142,6 +2149,12 @@ impl Element for Div {
             (child_max - child_min).into()
         };
 
+        // A scroll container reveals the focus of a tab step.
+        let reveal_offset = window
+            .tab_step_pending()
+            .then(|| self.interactivity.scroll_offset.clone())
+            .flatten();
+        let padding = self.interactivity.scroll_padding;
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -2155,6 +2168,12 @@ impl Element for Div {
                     return hitbox;
                 }
 
+                // Only a request of a child scrolls this element. The
+                // request from before the children is for the containers
+                // outside.
+                let outer_request = reveal_offset
+                    .as_ref()
+                    .and_then(|_| window.take_autoscroll());
                 window.with_image_cache(image_cache, |window| {
                     window.with_element_offset(scroll_offset, |window| {
                         if let Some(order_fn) = &self.prepaint_order_fn {
@@ -2175,6 +2194,19 @@ impl Element for Div {
                         listener(children_bounds, window, cx);
                     }
                 });
+
+                if let Some(offset) = reveal_offset.as_ref() {
+                    match window.take_autoscroll() {
+                        Some(target) => {
+                            reveal_focus(offset, bounds, padding, style.overflow, target, window)
+                        }
+                        None => {
+                            if let Some(outer_request) = outer_request {
+                                window.request_autoscroll(outer_request);
+                            }
+                        }
+                    }
+                }
 
                 hitbox
             },
@@ -2264,6 +2296,7 @@ pub struct Interactivity {
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+    pub(crate) scroll_padding: Pixels,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
@@ -2477,6 +2510,20 @@ impl Interactivity {
                 let mut element_state =
                     element_state.map(|element_state| element_state.unwrap_or_default());
                 let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
+
+                // The focus of a tab step asks its scroll containers to
+                // show it with its outline.
+                if window.tab_step_pending()
+                    && self
+                        .tracked_focus_handle
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window))
+                {
+                    let reach = style
+                        .outline
+                        .map_or(Pixels::ZERO, |outline| outline.reach().max(Pixels::ZERO));
+                    window.request_autoscroll(bounds.dilate(reach));
+                }
 
                 if let Some(element_state) = element_state.as_mut() {
                     if let Some(clicked_state) = element_state.clicked_state.as_ref() {
@@ -4389,6 +4436,61 @@ where
     }
 }
 
+/// Scrolls the least distance that shows `target`, the autoscroll request
+/// of the focus that a tab step reveals, `padding` inside each edge of
+/// `viewport` that scrolls. The part of it that shows stays requested for
+/// the scroll containers outside.
+///
+/// The scroll shows one frame late: the children have their places in this
+/// frame already, and an element prepaints once per frame. A [`crate::List`]
+/// avoids the lag because it renders its items again in a transaction.
+fn reveal_focus(
+    offset: &Rc<RefCell<Point<Pixels>>>,
+    viewport: Bounds<Pixels>,
+    padding: Pixels,
+    overflow: Point<Overflow>,
+    target: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let along = |overflow: Overflow, start: Pixels, end: Pixels, view_start, view_end| {
+        let (view_start, view_end) = (view_start + padding, view_end - padding);
+        if overflow != Overflow::Scroll {
+            px(0.)
+        } else if start < view_start || end - start > view_end - view_start {
+            view_start - start
+        } else if end > view_end {
+            view_end - end
+        } else {
+            px(0.)
+        }
+    };
+    let delta = point(
+        along(
+            overflow.x,
+            target.left(),
+            target.right(),
+            viewport.left(),
+            viewport.right(),
+        ),
+        along(
+            overflow.y,
+            target.top(),
+            target.bottom(),
+            viewport.top(),
+            viewport.bottom(),
+        ),
+    );
+    if delta != Point::default() {
+        *offset.borrow_mut() += delta;
+        window.request_animation_frame();
+    }
+    let shown = Bounds {
+        origin: target.origin + delta,
+        size: target.size,
+    };
+    window.request_autoscroll(shown.intersect(&viewport));
+}
+
 /// Represents an element that can be scrolled *to* in its parent element.
 /// Contrary to [ScrollHandle::scroll_to_active_item], an anchored element does not have to be an immediate child of the parent.
 #[derive(Clone)]
@@ -6127,6 +6229,191 @@ mod tests {
 
         assert_eq!(after_last, Some(first.id));
         assert_eq!(before_first, Some(last.id));
+    }
+
+    /// A list of three rows of 40 px that shows 50 px, and a list after it.
+    /// A [`crate::List`] follows the rows, so its own autoscroll does not
+    /// drop the request of a row.
+    struct RevealList {
+        rows: [FocusHandle; 3],
+        list: ScrollHandle,
+        other: ScrollHandle,
+        items: crate::ListState,
+    }
+
+    impl Render for RevealList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |handle: &FocusHandle| div().h(px(40.)).track_focus(handle);
+            div()
+                .child(
+                    div()
+                        .id("list")
+                        .h(px(50.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.list)
+                        .children(self.rows.iter().map(row))
+                        .child(
+                            crate::list(self.items.clone(), |_, _, _| {
+                                div().h(px(10.)).into_any_element()
+                            })
+                            .h(px(10.)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("other")
+                        .h(px(50.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.other)
+                        .child(div().h(px(200.))),
+                )
+        }
+    }
+
+    /// A tab step scrolls the list to show the row that it focuses. A focus
+    /// that no tab step gives scrolls nothing, and a list that does not hold
+    /// the focus keeps its place.
+    #[test]
+    fn a_tab_step_scrolls_the_focus_into_view() {
+        let mut cx = TestAppContext::single();
+        let rows = cx.update(|cx| [(); 3].map(|()| cx.focus_handle().tab_stop(true)));
+        let (list, other) = (ScrollHandle::new(), ScrollHandle::new());
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (rows, list, other) = (rows.clone(), list.clone(), other.clone());
+                move |_, _| RevealList {
+                    rows,
+                    list,
+                    other,
+                    items: crate::ListState::new(1, crate::ListAlignment::Top, px(0.)),
+                }
+            })
+            .into();
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        };
+        draw(&mut cx);
+
+        cx.update_window(window, |_, window, cx| window.focus(&rows[2], cx))
+            .unwrap();
+        draw(&mut cx);
+        assert_eq!(list.offset().y, px(0.));
+
+        cx.update_window(window, |_, window, cx| {
+            window.focus(&rows[0], cx);
+            window.focus_prev(cx);
+        })
+        .unwrap();
+        draw(&mut cx);
+        draw(&mut cx);
+        assert_eq!(
+            cx.update_window(window, |_, window, cx| window.focused(cx).map(|h| h.id))
+                .unwrap(),
+            Some(rows[2].id)
+        );
+        assert_eq!(list.offset().y, px(-70.));
+        assert_eq!(other.offset().y, px(0.));
+
+        cx.update_window(window, |_, window, cx| window.focus_next(cx))
+            .unwrap();
+        draw(&mut cx);
+        assert_eq!(list.offset().y, px(0.));
+    }
+
+    /// A wrapping group with one stop.
+    struct OneStop {
+        stop: FocusHandle,
+    }
+
+    impl Render for OneStop {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().tab_wrap().child(div().track_focus(&self.stop))
+        }
+    }
+
+    /// A tab step to the stop that has the focus leaves no step pending,
+    /// so no later draw scrolls back to it.
+    #[test]
+    fn a_tab_step_to_the_focused_stop_reveals_nothing() {
+        let mut cx = TestAppContext::single();
+        let stop = cx.update(|cx| cx.focus_handle().tab_stop(true));
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let stop = stop.clone();
+                move |_, _| OneStop { stop }
+            })
+            .into();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+
+        let pending = cx
+            .update_window(window, |_, window, cx| {
+                window.focus(&stop, cx);
+                window.focus_next(cx);
+                window.tab_step_pending()
+            })
+            .unwrap();
+
+        assert!(!pending);
+    }
+
+    /// Four rows of 40 px with an outline 3 px out, in a list that shows
+    /// 60 px and keeps the focus 5 px inside its edges.
+    struct PaddedReveal {
+        rows: [FocusHandle; 4],
+        list: ScrollHandle,
+    }
+
+    impl Render for PaddedReveal {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let outline = crate::Outline {
+                color: crate::red(),
+                width: px(2.),
+                offset: px(1.),
+            };
+            let row = |handle: &FocusHandle| div().h(px(40.)).outline(outline).track_focus(handle);
+            div().child(
+                div()
+                    .id("list")
+                    .h(px(60.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.list)
+                    .scroll_padding(px(5.))
+                    .children(self.rows.iter().map(row)),
+            )
+        }
+    }
+
+    /// A tab step shows the focus with its outline and the padding of the
+    /// list.
+    #[test]
+    fn a_tab_step_shows_the_outline_and_the_padding() {
+        let mut cx = TestAppContext::single();
+        let rows = cx.update(|cx| [(); 4].map(|()| cx.focus_handle().tab_stop(true)));
+        let list = ScrollHandle::new();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (rows, list) = (rows.clone(), list.clone());
+                move |_, _| PaddedReveal { rows, list }
+            })
+            .into();
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        };
+        draw(&mut cx);
+
+        cx.update_window(window, |_, window, cx| {
+            window.focus(&rows[1], cx);
+            window.focus_next(cx);
+        })
+        .unwrap();
+        draw(&mut cx);
+
+        // The row spans 80 to 120, its outline 77 to 123, and the list
+        // keeps it above 55.
+        assert_eq!(list.offset().y, px(-68.));
     }
 
     #[gpui::test]
