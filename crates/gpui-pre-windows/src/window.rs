@@ -144,7 +144,7 @@ impl WindowsWindowState {
         };
         let border_offset = WindowBorderOffset::default();
         let restore_from_minimized = None;
-        let renderer = WindowRenderer::new(hwnd, graphics, device_size)?;
+        let renderer = new_window_renderer(hwnd, graphics, device_size)?;
         let callbacks = Callbacks::default();
         let input_handler = None;
         let pending_surrogate = None;
