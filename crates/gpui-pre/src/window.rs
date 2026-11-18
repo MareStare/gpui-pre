@@ -1068,6 +1068,8 @@ pub(crate) struct Frame {
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+    /// The frame draws a one-shot animation before its end.
+    pub(crate) animating: bool,
     #[cfg(any(test, feature = "headless"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "headless"))]
@@ -1144,6 +1146,7 @@ impl Frame {
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
             cursor_styles: Vec::new(),
+            animating: false,
 
             #[cfg(any(test, feature = "headless"))]
             debug_bounds: FxHashMap::default(),
@@ -1173,6 +1176,7 @@ impl Frame {
         self.deferred_draws.clear();
         self.tab_stops.clear();
         self.focus = None;
+        self.animating = false;
 
         #[cfg(any(test, feature = "headless"))]
         {
@@ -3128,6 +3132,14 @@ impl Window {
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
+    }
+
+    /// Whether the last frame drew a one-shot animation before its end. Such
+    /// an animation draws more frames until it ends. A repeating animation,
+    /// and the repeating part of a chain, do not count. A cached view that
+    /// draws from its cache counts as it did when it last rendered.
+    pub fn animating(&self) -> bool {
+        self.rendered_frame.animating
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
