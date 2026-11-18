@@ -1305,6 +1305,9 @@ pub struct Window {
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+    /// Whether a tab step moved the focus since the last draw. The next
+    /// draw scrolls the new focus into view.
+    tab_step_pending: bool,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -2502,6 +2505,7 @@ impl Window {
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
+            tab_step_pending: false,
             last_text_input_configuration: None,
             focused_text_input: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2848,27 +2852,45 @@ impl Window {
     }
 
     /// Move focus to next tab stop. From a focus in a group that wraps, the
-    /// step stays in that group.
+    /// step stays in that group. The scroll containers of the new focus
+    /// scroll to show it.
     pub fn focus_next(&mut self, cx: &mut App) {
         if !self.focus_enabled {
             return;
         }
 
         if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
-            self.focus(&handle, cx)
+            self.step_focus(&handle, cx);
         }
     }
 
     /// Move focus to previous tab stop. From a focus in a group that wraps,
-    /// the step stays in that group.
+    /// the step stays in that group. The scroll containers of the new focus
+    /// scroll to show it.
     pub fn focus_prev(&mut self, cx: &mut App) {
         if !self.focus_enabled {
             return;
         }
 
         if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
-            self.focus(&handle, cx)
+            self.step_focus(&handle, cx);
         }
+    }
+
+    /// Focuses `handle` for a tab step. A step to the focused stop changes
+    /// nothing, so it draws nothing and reveals nothing.
+    fn step_focus(&mut self, handle: &FocusHandle, cx: &mut App) {
+        if self.focus != Some(handle.id) {
+            self.focus(handle, cx);
+            self.tab_step_pending = true;
+        }
+    }
+
+    /// Whether a tab step moved the focus and the window has not drawn the
+    /// step yet. The focus listeners of the draw that shows the step see
+    /// it.
+    pub fn tab_step_pending(&self) -> bool {
+        self.tab_step_pending
     }
 
     /// Accessor for the text system.
@@ -4091,6 +4113,7 @@ impl Window {
                 .clone()
                 .retain(|listener| listener(&event, self, cx));
         }
+        self.tab_step_pending = false;
 
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.record_entities_accessed(cx);
