@@ -3,6 +3,7 @@ use crate::{
     TISGetInputSourceProperty, TimerFrames, WindowFrameSource, events::platform_input_from_native,
     image_cursor, kTISPropertyInputSourceIsASCIICapable, kTISPropertyInputSourceType,
     kTISTypeKeyboardInputMode, ns_string, pen::pen_event, renderer,
+    renderer::WindowRendererExt as _,
 };
 use anyhow::Result;
 use block2::RcBlock;
@@ -2340,7 +2341,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
-        self.0.lock().renderer.sprite_atlas().clone()
+        self.0.lock().renderer.sprite_atlas()
     }
 
     fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
