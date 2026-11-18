@@ -417,9 +417,7 @@ mod tests {
         cx.run_until_parked();
 
         let menu_bounds = window
-            .update(cx, |_, window, _| {
-                window.debug_bounds("MENU")
-            })
+            .update(cx, |_, window, _| window.debug_bounds("MENU"))
             .unwrap()
             .expect("MENU debug bounds not found");
 
@@ -449,9 +447,7 @@ mod tests {
         cx.run_until_parked();
 
         let menu_bounds = window
-            .update(cx, |_, window, _| {
-                window.debug_bounds("MENU")
-            })
+            .update(cx, |_, window, _| window.debug_bounds("MENU"))
             .unwrap()
             .expect("MENU debug bounds not found");
 
@@ -468,9 +464,7 @@ mod tests {
         cx.run_until_parked();
 
         let menu_bounds = window
-            .update(cx, |_, window, _| {
-                window.debug_bounds("MENU")
-            })
+            .update(cx, |_, window, _| window.debug_bounds("MENU"))
             .unwrap()
             .expect("MENU debug bounds not found");
 
@@ -605,9 +599,7 @@ mod tests {
             cx.run_until_parked();
 
             let menu_bounds = window
-                .update(cx, |_, window, _| {
-                    window.debug_bounds("MENU")
-                })
+                .update(cx, |_, window, _| window.debug_bounds("MENU"))
                 .unwrap()
                 .expect("MENU debug bounds not found");
 
