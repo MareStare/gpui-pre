@@ -6,7 +6,7 @@ use std::{num::NonZeroIsize, sync::Arc};
 
 use anyhow::{Context as _, Result};
 use gpui::{DevicePixels, GpuSpecs, PlatformAtlas, Scene, Size, WindowBackgroundAppearance};
-use gpui_wgpu::{NativeRenderer, TextContrast, WgpuWindowRenderer};
+use gpui_wgpu::{NativeRenderer, TextContrast, WgpuWindowRenderer, WindowRenderer};
 use raw_window_handle as rwh;
 
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
     system_font_rendering_params,
 };
 
-pub(crate) type WindowRenderer = gpui_wgpu::WindowRenderer<Direct3D11>;
+pub(crate) type Renderer = WindowRenderer<Direct3D11>;
 
 /// The Direct3D 11 renderer of a window.
 pub(crate) struct Direct3D11(pub(crate) GraphicsRenderer);
@@ -35,12 +35,12 @@ impl NativeRenderer for Direct3D11 {
     }
 }
 
-pub(crate) fn new_window_renderer(
+pub(crate) fn new_renderer(
     hwnd: HWND,
     graphics: &GraphicsSession,
     size: Size<DevicePixels>,
-) -> Result<WindowRenderer> {
-    WindowRenderer::start(
+) -> Result<Renderer> {
+    Renderer::start(
         || Ok((new_wgpu(hwnd, size)?, ())),
         || {
             let font_params = system_font_rendering_params();
@@ -81,7 +81,7 @@ pub(crate) trait WindowRendererExt {
     fn gpu_specs(&self) -> Result<GpuSpecs>;
 }
 
-impl WindowRendererExt for WindowRenderer {
+impl WindowRendererExt for Renderer {
     fn draw(
         &mut self,
         scene: &Scene,

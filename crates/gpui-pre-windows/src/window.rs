@@ -67,7 +67,7 @@ pub struct WindowsWindowState {
     pub last_visibility: Cell<Option<WindowVisibility>>,
     pub direct_manipulation: DirectManipulationHandler,
 
-    pub(crate) renderer: RefCell<WindowRenderer>,
+    pub(crate) renderer: RefCell<Renderer>,
     /// Set when the next `draw_window` call must be treated as a forced
     /// render. Used after a GPU device-lost recovery, where the next frame
     /// must both re-enable drawing (via `mark_drawable`) and bypass the GPUI
@@ -144,7 +144,7 @@ impl WindowsWindowState {
         };
         let border_offset = WindowBorderOffset::default();
         let restore_from_minimized = None;
-        let renderer = new_window_renderer(hwnd, graphics, device_size)?;
+        let renderer = new_renderer(hwnd, graphics, device_size)?;
         let callbacks = Callbacks::default();
         let input_handler = None;
         let pending_surrogate = None;
