@@ -12,10 +12,8 @@ use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
 use gpui::{
     AtlasTextureId, Bounds, DevicePixels, GpuFailure, GpuSpecs, PaintedPath, PrimitiveBatch,
-    ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth,
-    quad_depth_scale,
+    ScaledPixels, Scene, Size, quad_depth, quad_depth_scale,
 };
-use log::warn;
 #[cfg(not(target_family = "wasm"))]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use smallvec::SmallVec;
@@ -27,8 +25,15 @@ use std::sync::Arc;
 
 #[cfg(not(target_family = "wasm"))]
 mod offscreen;
+mod text;
+mod window_gpu;
+
 #[cfg(not(target_family = "wasm"))]
 use offscreen::OffscreenTarget;
+pub use text::TextContrast;
+use text::TextRendering;
+use window_gpu::AlphaModes;
+use window_gpu::{WindowGpu, surface_extent, surface_size};
 
 const MAX_INSTANCE_BUFFER_SIZE: u64 = 256 * 1024 * 1024;
 
@@ -121,15 +126,6 @@ struct GammaParams {
     subpixel_enhanced_contrast: f32,
     is_bgr: u32,
     _pad: u32,
-}
-
-/// How text glyphs blend with the background. A platform that has system text
-/// settings passes them, so that text looks the same as in its native renderer.
-#[derive(Clone, Copy, Debug)]
-pub struct TextContrast {
-    pub gamma: f32,
-    pub grayscale_enhanced_contrast: f32,
-    pub subpixel_enhanced_contrast: f32,
 }
 
 pub struct WgpuSurfaceConfig {
@@ -300,39 +296,6 @@ struct WgpuRendererCore {
 
     /// The generation of `errors` that the renderer saw last.
     observed_error_generation: u64,
-}
-
-/// How glyphs blend with the background. It stays the same across devices.
-#[derive(Clone, Copy)]
-struct TextRendering {
-    gamma_ratios: [f32; 4],
-    grayscale_enhanced_contrast: f32,
-    subpixel_enhanced_contrast: f32,
-    is_bgr: bool,
-}
-
-/// The composite alpha modes of a surface that the renderer picks from.
-#[derive(Clone, Copy)]
-pub(crate) struct AlphaModes {
-    transparent: wgpu::CompositeAlphaMode,
-    opaque: wgpu::CompositeAlphaMode,
-}
-
-impl AlphaModes {
-    fn pick(self, transparent: bool) -> wgpu::CompositeAlphaMode {
-        if transparent {
-            self.transparent
-        } else {
-            self.opaque
-        }
-    }
-}
-
-/// The GPU objects of a windowed renderer, made for one device.
-struct WindowGpu {
-    core: WgpuRendererCore,
-    surface_config: wgpu::SurfaceConfiguration,
-    alpha_modes: AlphaModes,
 }
 
 /// GPU resources of a windowed renderer. A surface is only ever configured against the
@@ -622,103 +585,6 @@ impl WgpuRenderer {
             needs_redraw: false,
         })
     }
-}
-
-impl WindowGpu {
-    fn new(
-        context: &WgpuContext,
-        surface: &wgpu::Surface<'static>,
-        config: &WgpuSurfaceConfig,
-        color_space: wgpu::SurfaceColorSpace,
-        surface_configured: bool,
-        atlas: &Arc<WgpuAtlas>,
-    ) -> anyhow::Result<Self> {
-        let (surface_config, alpha_modes) = WgpuRenderer::surface_configuration(
-            surface,
-            &context.adapter,
-            &context.device,
-            config,
-            color_space,
-        )?;
-        // The renderer reports the errors of the device that it sees after it starts, so
-        // it starts before the surface is configured.
-        let core = time_startup_stage("wgpu-renderer-core", || {
-            WgpuRendererCore::new(
-                context,
-                Arc::clone(atlas),
-                surface_config.format,
-                surface_config.alpha_mode,
-            )
-        });
-        // Adapter selection configures the surface with this same configuration when it
-        // creates the context, except for the default color space that it always uses.
-        // Configure it here in the other cases.
-        if !surface_configured || color_space != wgpu::SurfaceColorSpace::Auto {
-            time_startup_stage("wgpu-configure", || {
-                surface.configure(&context.device, &surface_config);
-            });
-        }
-        Ok(Self {
-            core,
-            surface_config,
-            alpha_modes,
-        })
-    }
-
-    /// Sets the size of the surface configuration for `size`, and drops the offscreen
-    /// target of the old size. Returns whether it changed.
-    fn set_size(&mut self, size: Size<DevicePixels>) -> bool {
-        let (width, height) = surface_extent(size, self.core.max_texture_size);
-        if (width, height) == (self.surface_config.width, self.surface_config.height) {
-            return false;
-        }
-        self.surface_config.width = width;
-        self.surface_config.height = height;
-
-        #[cfg(not(target_family = "wasm"))]
-        {
-            self.core.offscreen_target = None;
-        }
-        true
-    }
-
-    /// Sets the alpha mode of the surface configuration, and rebuilds the pipelines when
-    /// it changes. Returns whether it changed.
-    fn set_alpha_mode(&mut self, transparent: bool) -> bool {
-        let alpha_mode = self.alpha_modes.pick(transparent);
-        if alpha_mode == self.surface_config.alpha_mode {
-            return false;
-        }
-        self.surface_config.alpha_mode = alpha_mode;
-        self.core
-            .rebuild_pipelines(self.surface_config.format, alpha_mode);
-        true
-    }
-}
-
-fn surface_size(config: &wgpu::SurfaceConfiguration) -> Size<DevicePixels> {
-    Size {
-        width: DevicePixels(config.width as i32),
-        height: DevicePixels(config.height as i32),
-    }
-}
-
-/// Returns the size of a surface for `size`, which the device can hold and which is not
-/// empty.
-fn surface_extent(size: Size<DevicePixels>, max_texture_size: u32) -> (u32, u32) {
-    let requested = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
-    let clamped = (
-        requested.0.min(max_texture_size),
-        requested.1.min(max_texture_size),
-    );
-    if clamped != requested {
-        warn!(
-            "Requested surface size {requested:?} exceeds maximum texture dimension \
-             {max_texture_size}. Clamping to {clamped:?}. Window content may not fill the \
-             entire window."
-        );
-    }
-    (clamped.0.max(1), clamped.1.max(1))
 }
 
 /// Begins a render pass that keeps what the frame holds. The depth buffer
@@ -2696,53 +2562,6 @@ fn create_surface(
                 raw_window_handle,
             })
             .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))
-    }
-}
-
-impl TextRendering {
-    fn from_env() -> Self {
-        use std::env;
-
-        let gamma = env::var("ZED_FONTS_GAMMA")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1.8_f32)
-            .clamp(1.0, 2.2);
-
-        let grayscale_enhanced_contrast = env::var("ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1.0_f32)
-            .max(0.0);
-
-        let subpixel_enhanced_contrast = env::var("ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0.5_f32)
-            .max(0.0);
-
-        Self {
-            gamma_ratios: get_gamma_correction_ratios(gamma),
-            grayscale_enhanced_contrast,
-            subpixel_enhanced_contrast,
-            is_bgr: false,
-        }
-    }
-
-    fn set_contrast(&mut self, contrast: TextContrast) {
-        self.gamma_ratios = get_gamma_correction_ratios(contrast.gamma);
-        self.grayscale_enhanced_contrast = contrast.grayscale_enhanced_contrast;
-        self.subpixel_enhanced_contrast = contrast.subpixel_enhanced_contrast;
-    }
-
-    fn gamma_params(&self) -> GammaParams {
-        GammaParams {
-            gamma_ratios: self.gamma_ratios,
-            grayscale_enhanced_contrast: self.grayscale_enhanced_contrast,
-            subpixel_enhanced_contrast: self.subpixel_enhanced_contrast,
-            is_bgr: self.is_bgr as u32,
-            _pad: 0,
-        }
     }
 }
 
