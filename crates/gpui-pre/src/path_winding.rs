@@ -705,9 +705,8 @@ fn monotone_quadratic_root(a: f32, b: f32, c: f32, direction: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ContentMask, Outline, PaintedPath, Path, PathBuilder, Pixels, Scene, black, px, size,
-    };
+    use crate::path_builder::Outline;
+    use crate::{ContentMask, PaintedPath, Path, PathBuilder, Pixels, Scene, black, px, size};
 
     /// A rectangle spanning many cells is four edge strips, four corners and
     /// one interior, however many cells it covers.

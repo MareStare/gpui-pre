@@ -143,6 +143,8 @@ pub use scene::*;
 pub use shared_uri::*;
 pub use spring::*;
 pub use style::*;
+// The outline of the style wins over the crate-private one of the path builder.
+pub use style::Outline;
 pub use styled::*;
 pub use subscription::*;
 pub use svg_renderer::*;
