@@ -1,6 +1,6 @@
 //! Renders to a texture in place of a surface and reads the pixels back on any thread.
 
-use super::WgpuRendererCore;
+use super::{TextRendering, WgpuRendererCore};
 use crate::DeviceErrorState;
 use anyhow::{Context as _, Result};
 use gpui::{DevicePixels, Scene, Size};
@@ -60,9 +60,10 @@ impl OffscreenTarget {
         &self,
         core: &mut WgpuRendererCore,
         scene: &Scene,
+        text: &TextRendering,
         clear_color: wgpu::Color,
     ) -> Result<()> {
-        core.render_frame(scene, &self.view, self.size(), clear_color, |_| {})?;
+        core.render_frame(scene, text, &self.view, self.size(), clear_color, |_| {})?;
         Ok(())
     }
 
@@ -74,12 +75,18 @@ impl OffscreenTarget {
         &self,
         core: &mut WgpuRendererCore,
         scene: &Scene,
+        text: &TextRendering,
         clear_color: wgpu::Color,
     ) -> Result<gpui::PendingImage> {
         let readback = Readback::new(core, self)?;
-        core.render_frame(scene, &self.view, self.size(), clear_color, |encoder| {
-            readback.record_copy(encoder)
-        })?;
+        core.render_frame(
+            scene,
+            text,
+            &self.view,
+            self.size(),
+            clear_color,
+            |encoder| readback.record_copy(encoder),
+        )?;
         Ok(readback.finish())
     }
 }
