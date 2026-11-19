@@ -49,6 +49,8 @@ gpui-pre version goes.
   A surface draws outside the depth test, so a frame with a surface has
   no opaque pass: its quad pass draws the opaque rectangles in the order
   of the scene.
+  The renderer draws a surface on the UI thread, so its content needs no
+  `Send` or `Sync`.
 - wgpu by default on Windows and macOS: `GPUI_RENDERER=dx11` or
   `GPUI_RENDERER=metal` picks the native renderer. A window whose wgpu
   renderer fails to start uses the native renderer. On macOS the wgpu
