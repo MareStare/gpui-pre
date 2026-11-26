@@ -983,6 +983,16 @@ pub struct App {
     /// accesskit APIs will be called when this flag is set.
     pub(crate) accessibility_force_disabled: bool,
     pending_updates: usize,
+    /// The count of the windows that build a frame.
+    pub(crate) windows_building_frame: usize,
+
+    /// The count of the windows that draw. A window opens and draws in the
+    /// draw of another window.
+    pub(crate) windows_drawing: usize,
+
+    /// The entities notified while a window draws, in their order. Their
+    /// notifies wait for the end of the draws.
+    pub(crate) notified_in_draw: Vec<EntityId>,
     quit_mode: QuitMode,
     quitting: bool,
 
@@ -1034,6 +1044,9 @@ impl App {
                 mode: GpuiMode::Production,
                 actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
+                windows_building_frame: 0,
+                windows_drawing: 0,
+                notified_in_draw: Vec::new(),
                 active_drag: None,
                 platform_owned_drag: None,
                 background_executor,
@@ -2644,6 +2657,12 @@ impl App {
             .spawn_with_priority(priority, async move { f(&mut cx).await }.boxed_local())
     }
 
+    /// True while a window builds a frame: from the layout of the frame
+    /// until its focus listeners run.
+    pub fn is_building_frame(&self) -> bool {
+        self.windows_building_frame > 0
+    }
+
     /// Schedules the given function to be run at the end of the current effect cycle, allowing entities
     /// that are currently on the stack to be returned to the app.
     pub fn defer(&mut self, f: impl FnOnce(&mut App) + 'static) {
@@ -3333,6 +3352,10 @@ impl App {
 
     /// Tell GPUI that an entity has changed and observers of it should be notified.
     pub fn notify(&mut self, entity_id: EntityId) {
+        if self.windows_drawing > 0 {
+            self.notified_in_draw.push(entity_id);
+            return;
+        }
         let window_invalidators = mem::take(
             self.window_invalidators_by_entity
                 .entry(entity_id)
