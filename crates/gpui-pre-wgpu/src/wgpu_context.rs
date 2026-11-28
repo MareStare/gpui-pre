@@ -1,5 +1,7 @@
 // Modified for gpui-pre (snapshot of zed@d2a4fb6): adapt device queues and sRGB detection to wgpu 30.0.1.
 #[cfg(not(target_family = "wasm"))]
+use crate::adapter_gate::{AdapterGate, adapter_gate};
+#[cfg(not(target_family = "wasm"))]
 use crate::{WgpuRenderer, WgpuSurfaceConfig};
 #[cfg(not(target_family = "wasm"))]
 use anyhow::Context as _;
@@ -439,7 +441,11 @@ impl WgpuContext {
         Ok(PreparedWebGraphics { context, surface })
     }
 
-    async fn create_device(
+    /// Requests the device that the windows use on `adapter`, with the features and the
+    /// limits of the renderer. It also gives whether the device blends with two sources,
+    /// and the format of the color atlas. An app can test an adapter in a child process
+    /// with it, as a window would use the adapter.
+    pub async fn create_device(
         adapter: &wgpu::Adapter,
     ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat)> {
         let dual_source_blending = adapter
@@ -611,12 +617,7 @@ impl WgpuContext {
             let info = adapter.get_info();
 
             let named = adapter_name.is_some_and(|name| adapter_name_matches(&info.name, name));
-            if reject_software && info.device_type == wgpu::DeviceType::Cpu && !named {
-                log::info!(
-                    "Skipping software renderer: {} ({:?})",
-                    info.name,
-                    info.backend
-                );
+            if !admitted(&info, named, reject_software, adapter_gate()) {
                 continue;
             }
 
@@ -644,6 +645,9 @@ impl WgpuContext {
                         info.backend,
                         e
                     );
+                    if let Some(gate) = adapter_gate() {
+                        gate.failed(&info);
+                    }
                 }
             }
         }
@@ -804,6 +808,35 @@ impl WgpuContext {
     }
 }
 
+/// Tells whether a window tries the adapter. A software adapter passes only when
+/// `WGPU_ADAPTER_NAME` names it or software is allowed. The gate sees only the adapters
+/// that pass that rule.
+#[cfg(not(target_family = "wasm"))]
+fn admitted(
+    info: &wgpu::AdapterInfo,
+    named: bool,
+    reject_software: bool,
+    gate: Option<&dyn AdapterGate>,
+) -> bool {
+    if reject_software && info.device_type == wgpu::DeviceType::Cpu && !named {
+        log::info!(
+            "Skipping software renderer: {} ({:?})",
+            info.name,
+            info.backend
+        );
+        return false;
+    }
+    if gate.is_some_and(|gate| !gate.admit(info, named)) {
+        log::info!(
+            "Skipping adapter that the app refused: {} ({:?})",
+            info.name,
+            info.backend
+        );
+        return false;
+    }
+    true
+}
+
 /// The sort key of an adapter: a lower key goes first.
 #[cfg(not(target_family = "wasm"))]
 fn adapter_rank(
@@ -939,9 +972,55 @@ fn one_backend_each(backends: wgpu::Backends) -> Vec<wgpu::Backends> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CompositorGpuHint, DeviceErrorState, adapter_name_matches, adapter_rank,
+        CompositorGpuHint, DeviceErrorState, adapter_name_matches, adapter_rank, admitted,
         device_type_priority, one_backend_each, parse_pci_id,
     };
+    use crate::AdapterGate;
+    use parking_lot::Mutex;
+
+    /// A gate that refuses the adapters with one name and keeps the names it saw.
+    struct RefuseNamed {
+        refused: &'static str,
+        seen: Mutex<Vec<(String, bool)>>,
+    }
+
+    impl AdapterGate for RefuseNamed {
+        fn admit(&self, info: &wgpu::AdapterInfo, named: bool) -> bool {
+            self.seen.lock().push((info.name.clone(), named));
+            info.name != self.refused
+        }
+
+        fn failed(&self, _: &wgpu::AdapterInfo) {}
+    }
+
+    #[test]
+    fn the_gate_sees_each_adapter_that_passes_the_software_rule() {
+        let adapter = |name: &str, device_type| wgpu::AdapterInfo {
+            name: name.to_owned(),
+            ..wgpu::AdapterInfo::new(device_type, wgpu::Backend::Vulkan)
+        };
+        let gpu = adapter("GPU", wgpu::DeviceType::DiscreteGpu);
+        let crashing = adapter("Crashing GPU", wgpu::DeviceType::IntegratedGpu);
+        let software = adapter("llvmpipe", wgpu::DeviceType::Cpu);
+        let gate = RefuseNamed {
+            refused: "Crashing GPU",
+            seen: Mutex::new(Vec::new()),
+        };
+
+        assert!(admitted(&gpu, false, true, Some(&gate)));
+        assert!(!admitted(&crashing, false, true, Some(&gate)));
+        assert!(!admitted(&software, false, true, Some(&gate)));
+        assert!(admitted(&software, true, true, Some(&gate)));
+        assert!(admitted(&crashing, false, true, None));
+        assert_eq!(
+            *gate.seen.lock(),
+            [
+                ("GPU".to_owned(), false),
+                ("Crashing GPU".to_owned(), false),
+                ("llvmpipe".to_owned(), true),
+            ]
+        );
+    }
 
     /// A hybrid laptop: the integrated GPU drives the display, the discrete GPU
     /// is idle.
