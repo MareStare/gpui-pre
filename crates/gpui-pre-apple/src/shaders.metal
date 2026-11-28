@@ -710,11 +710,45 @@ fragment float4 monochrome_sprite_fragment(
   return color;
 }
 
+// Averages four bilinear samples that together cover the pixel. Where a
+// pixel spans r texels, each sample is (r - 1) / 2 texels from the center,
+// toward one corner of the pixel. Where r is 1 or less, the samples are at
+// the center. The average weighs the color by alpha. Each sample stays
+// between `lo` and `hi`, the centers of the edge texels of the tile, so no
+// sample reads the texels next to the tile.
+float4 sample_pixel_footprint(texture2d<float> atlas_texture,
+                              float2 tile_position, float2 lo, float2 hi) {
+  constexpr sampler atlas_texture_sampler(mag_filter::linear,
+                                          min_filter::linear);
+  float2 atlas_size =
+      float2(atlas_texture.get_width(), atlas_texture.get_height());
+  float2 dx = dfdx(tile_position);
+  float2 dy = dfdy(tile_position);
+  float texels = max(length(dx * atlas_size), length(dy * atlas_size));
+  float spread = max(texels - 1.0, 0.0) / (2.0 * max(texels, 1.0));
+  float2 a = (dx + dy) * spread;
+  float2 b = (dx - dy) * spread;
+  float4 s0 = atlas_texture.sample(atlas_texture_sampler, clamp(tile_position + a, lo, hi));
+  float4 s1 = atlas_texture.sample(atlas_texture_sampler, clamp(tile_position - a, lo, hi));
+  float4 s2 = atlas_texture.sample(atlas_texture_sampler, clamp(tile_position + b, lo, hi));
+  float4 s3 = atlas_texture.sample(atlas_texture_sampler, clamp(tile_position - b, lo, hi));
+  float alpha = s0.a + s1.a + s2.a + s3.a;
+  if (alpha <= 0.0) {
+    return float4(0.0);
+  }
+  float3 color =
+      s0.rgb * s0.a + s1.rgb * s1.a + s2.rgb * s2.a + s3.rgb * s3.a;
+  return float4(color / alpha, alpha * 0.25);
+}
+
 struct PolychromeSpriteFragmentInput {
   float4 position [[position]];
   float2 tile_position;
   uint sprite_id [[flat]];
   float opacity [[flat]];
+  // The centers of the first and the last texels of the tile, as atlas
+  // coordinates: xy and zw.
+  float4 tile_texel_centers [[flat]];
 };
 
 vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
@@ -734,21 +768,28 @@ vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
       to_tile_position(clipped.unit_vertex, sprite.tile, atlas_size);
   bool simple =
       !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
+  float2 atlas = float2((float)atlas_size->width, (float)atlas_size->height);
+  float2 tile_origin =
+      float2(sprite.tile.bounds.origin.x, sprite.tile.bounds.origin.y);
+  float2 tile_size =
+      float2(sprite.tile.bounds.size.width, sprite.tile.bounds.size.height);
+  float4 tile_texel_centers = float4((tile_origin + 0.5) / atlas,
+                                     (tile_origin + tile_size - 0.5) / atlas);
   return PolychromeSpriteFragmentInput{
       device_position,
       tile_position,
       sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u),
-      sprite.opacity};
+      sprite.opacity,
+      tile_texel_centers};
 }
 
 fragment float4 polychrome_sprite_fragment(
     PolychromeSpriteFragmentInput input [[stage_in]],
     constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]]) {
-  constexpr sampler atlas_texture_sampler(mag_filter::linear,
-                                          min_filter::linear);
-  float4 color =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+  float4 color = sample_pixel_footprint(atlas_texture, input.tile_position,
+                                        input.tile_texel_centers.xy,
+                                        input.tile_texel_centers.zw);
   if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
     return float4(color.rgb, color.a * input.opacity);
   }
