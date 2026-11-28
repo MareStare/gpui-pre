@@ -1330,11 +1330,41 @@ struct PolychromeSprite {
     Corners corner_radii;
 };
 
+// Averages four bilinear samples that together cover the pixel. Where a
+// pixel spans r texels, each sample is (r - 1) / 2 texels from the center,
+// toward one corner of the pixel. Where r is 1 or less, the samples are at
+// the center. The average weighs the color by alpha. Each sample stays
+// between `lo` and `hi`, the centers of the edge texels of the tile, so no
+// sample reads the texels next to the tile.
+float4 sample_pixel_footprint(float2 tile_position, float2 lo, float2 hi) {
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 dx = ddx(tile_position);
+    float2 dy = ddy(tile_position);
+    float texels = max(length(dx * atlas_size), length(dy * atlas_size));
+    float spread = max(texels - 1.0, 0.0) / (2.0 * max(texels, 1.0));
+    float2 a = (dx + dy) * spread;
+    float2 b = (dx - dy) * spread;
+    float4 s0 = t_sprite.Sample(s_sprite, clamp(tile_position + a, lo, hi));
+    float4 s1 = t_sprite.Sample(s_sprite, clamp(tile_position - a, lo, hi));
+    float4 s2 = t_sprite.Sample(s_sprite, clamp(tile_position + b, lo, hi));
+    float4 s3 = t_sprite.Sample(s_sprite, clamp(tile_position - b, lo, hi));
+    float alpha = s0.a + s1.a + s2.a + s3.a;
+    if (alpha <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float3 color = s0.rgb * s0.a + s1.rgb * s1.a + s2.rgb * s2.a + s3.rgb * s3.a;
+    return float4(color / alpha, alpha * 0.25);
+}
+
 struct PolychromeSpriteFragmentInput {
     nointerpolation uint sprite_id: TEXCOORD0;
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
+    // The centers of the first and the last texels of the tile, as atlas
+    // coordinates: xy and zw.
+    nointerpolation float4 tile_texel_centers: TEXCOORD2;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1353,11 +1383,18 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    AtlasBounds tile = sprite.tile.bounds;
+    output.tile_texel_centers = float4(
+        (float2(tile.origin) + 0.5) / atlas_size,
+        (float2(tile.origin + tile.size) - 0.5) / atlas_size);
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float4 color = t_sprite.Sample(s_sprite, input.tile_position);
+    float4 color = sample_pixel_footprint(
+        input.tile_position, input.tile_texel_centers.xy, input.tile_texel_centers.zw);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return float4(color.rgb, color.a * input.opacity);
     }
