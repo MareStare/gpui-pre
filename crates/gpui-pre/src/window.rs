@@ -5575,6 +5575,7 @@ impl Window {
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
         let element_bounds = self.snap_bounds(bounds);
+        let element_corner_radii = corner_radii.scale(scale_factor);
         for shadow in shadows {
             if shadow.inset {
                 continue;
@@ -5588,14 +5589,12 @@ impl Window {
             if shape_bounds.is_empty() {
                 continue;
             }
-            let blur_radius = shadow.blur_radius.scale(scale_factor);
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
-                blur_radius,
-                // Leave room for the tail of the blur and the anti-aliased edge.
-                bounds: shape_bounds.dilate(blur_radius * 3. + ScaledPixels(0.5)),
+                blur_radius: shadow.blur_radius.scale(scale_factor),
+                bounds: element_bounds,
                 content_mask,
-                corner_radii: Corners::default(),
+                corner_radii: element_corner_radii,
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
                 shape_corner_radii: corner_radii
@@ -11915,10 +11914,7 @@ mod tests {
                     .collect::<Vec<_>>();
                 assert_eq!(
                     shadows,
-                    [
-                        (false, ring, ring.dilate(ScaledPixels(0.5))),
-                        (true, hole, element)
-                    ],
+                    [(false, ring, element), (true, hole, element)],
                     "scale {scale}"
                 );
             })

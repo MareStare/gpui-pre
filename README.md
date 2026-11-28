@@ -275,6 +275,12 @@ gpui-pre version goes.
   pixels, and keeps the fraction of its offset and spread. The shader
   anti-aliases its edge, so a ring of 1.5 px draws as 1 solid and 1 half
   pixel, as in a browser.
+- Drop shadows outside the element: a drop shadow paints only outside its
+  element, as in CSS, so the clear pixels of an image show what lies under
+  the image. A pixel that the edge of the element partly covers keeps the
+  part of the shadow outside the element. The scene keeps a shadow whose
+  blur reaches into the content mask, also where its shape lies outside
+  the mask.
 - Tab groups that wrap: a tab group made with `tab_wrap` keeps
   `focus_next` and `focus_prev` inside it while the focus is in it, and
   wraps at its ends, so a modal view keeps the keys. A wrapping group
