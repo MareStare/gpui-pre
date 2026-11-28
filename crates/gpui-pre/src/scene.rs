@@ -518,17 +518,18 @@ impl Primitive {
         }
     }
 
-    pub fn bounds(&self) -> &Bounds<ScaledPixels> {
+    /// The area that the primitive paints.
+    pub fn bounds(&self) -> Bounds<ScaledPixels> {
         match self {
-            Primitive::Shadow(shadow) => &shadow.bounds,
-            Primitive::Quad(quad) => &quad.bounds,
-            Primitive::Path(path) => &path.bounds,
-            Primitive::Underline(underline) => &underline.bounds,
-            Primitive::MonochromeSprite(sprite) => &sprite.bounds,
-            Primitive::SubpixelSprite(sprite) => &sprite.bounds,
-            Primitive::PolychromeSprite(sprite) => &sprite.bounds,
-            Primitive::Surface(surface) => &surface.bounds,
-            Primitive::NativeView(native_view) => &native_view.bounds,
+            Primitive::Shadow(shadow) => shadow.painted_bounds(),
+            Primitive::Quad(quad) => quad.bounds,
+            Primitive::Path(path) => path.bounds,
+            Primitive::Underline(underline) => underline.bounds,
+            Primitive::MonochromeSprite(sprite) => sprite.bounds,
+            Primitive::SubpixelSprite(sprite) => sprite.bounds,
+            Primitive::PolychromeSprite(sprite) => sprite.bounds,
+            Primitive::Surface(surface) => surface.bounds,
+            Primitive::NativeView(native_view) => native_view.bounds,
         }
     }
 
@@ -542,7 +543,7 @@ impl Primitive {
 
     fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
         self.transformation()
-            .transform_bounds(*self.bounds())
+            .transform_bounds(self.bounds())
             .intersect(&self.content_mask().bounds)
     }
 
@@ -905,14 +906,32 @@ impl From<Underline> for Primitive {
 pub struct Shadow {
     pub order: DrawOrder,
     pub blur_radius: ScaledPixels,
+    /// The element. An inset shadow paints only inside it, a drop shadow only
+    /// outside it.
     pub bounds: Bounds<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
+    /// The shape that is blurred: the silhouette of a drop shadow, or the hole
+    /// of an inset shadow.
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
     pub inset: PaddedBool32,
     pub pad: u32, // align to 8 bytes
+}
+
+impl Shadow {
+    /// The area that the shadow paints. An inset shadow paints inside the
+    /// element. A drop shadow paints its shape and the tail of its blur.
+    pub fn painted_bounds(&self) -> Bounds<ScaledPixels> {
+        if self.inset.as_bool() {
+            return self.bounds;
+        }
+        // The tail of a Gaussian blur fades out within three standard
+        // deviations. The half pixel holds the anti-aliased edge.
+        self.shape_bounds
+            .dilate(ScaledPixels(3.0 * self.blur_radius.0 + 0.5))
+    }
 }
 
 impl From<Shadow> for Primitive {
