@@ -263,6 +263,10 @@ gpui-pre version goes.
   state. The tooltips of the window stay inside the frame.
 - Painted shadows: `Window::painted_shadows` gives the shadows of the last
   frame to tests, as `painted_quads` gives its quads.
+- Painted quads before the split: `Window::painted_quads` gives each quad
+  as its element painted it, before the scene splits it into an interior
+  and border strips, so a test sees the border widths and the background
+  of a ring.
 - Debug bounds of any name: `Window::debug_bounds` in a headless app and
   `VisualTestContext::debug_bounds` take a name of any lifetime. The name is a
   debug selector, or the id of an element that takes presses.
