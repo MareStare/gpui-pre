@@ -9610,6 +9610,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_resize_keeps_the_pointer_of_the_last_pointer_event(cx: &mut TestAppContext) {
+        use crate::PlatformWindow as _;
+
+        let window = cx.add_window(|_, _| EmptyView);
+        let mut platform_window = cx.test_window(window.into());
+        let mouse_position = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, _| window.mouse_position())
+                .unwrap()
+        };
+        let pointer = point(px(120.), px(80.));
+        platform_window.simulate_input(
+            MouseMoveEvent {
+                position: pointer,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        );
+        platform_window.simulate_resize(size(px(400.), px(300.)));
+        assert_eq!(mouse_position(cx), pointer);
+
+        let lock = point(px(30.), px(40.));
+        assert!(platform_window.set_pointer_lock(Some(lock)));
+        platform_window.simulate_input(
+            MouseMoveEvent {
+                position: point(px(200.), px(100.)),
+                ..Default::default()
+            }
+            .to_platform_input(),
+        );
+        platform_window.simulate_resize(size(px(500.), px(300.)));
+        assert_eq!(mouse_position(cx), lock, "a pointer lock holds the cursor");
+    }
+
+    #[gpui::test]
     fn test_fully_visible_bounds_preserve_layout_viewport(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| EmptyView);
         let mut platform_window = cx.test_window(window.into());
