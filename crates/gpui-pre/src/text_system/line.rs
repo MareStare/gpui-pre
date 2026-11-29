@@ -142,6 +142,8 @@ impl ShapedLine {
             &mut Window,
         ),
     ) -> Result<()> {
+        #[cfg(any(test, feature = "headless"))]
+        window.next_frame.record_painted_text(&self.text);
         paint_line(
             origin,
             &self.layout,
@@ -484,6 +486,8 @@ impl WrappedLine {
             None => self.layout.wrap_width,
         };
 
+        #[cfg(any(test, feature = "headless"))]
+        window.next_frame.record_painted_text(&self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
