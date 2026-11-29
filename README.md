@@ -307,6 +307,15 @@ gpui-pre version goes.
   before it to the containers outside. `Window::tab_step_pending` tells the
   focus listeners of the draw that a tab step moved the focus. A tab step
   to the element that has the focus leaves no step pending.
+  `Window::reveal` asks the same scroll for a given element at the next
+  draw, outside a tab step.
+- Elements inert to the focus: `InteractiveElement::focus_inert` keeps an
+  element and its subtree out of the focus, as the HTML `inert` attribute
+  does for the focus only. No element in it is a tab stop, takes the focus
+  on a press, gets the keys or is focusable to assistive tech. The pointer
+  still reaches the subtree. An element that has the focus and turns inert
+  loses it, as an element that stops drawing does. A cached view draws
+  again when it moves into or out of an inert element.
 - Drag threshold per element: `drag_threshold` sets how far the pointer
   moves with the button down before a drag of the element starts. The
   default, `DRAG_THRESHOLD`, is public.
