@@ -2747,12 +2747,12 @@ impl Interactivity {
                 let style = self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
 
                 #[cfg(any(test, feature = "headless"))]
-                if let Some(name) = self.element_name() {
+                let named = self.element_name().map(|name| {
                     let visible = bounds.intersect(&window.content_mask().bounds);
                     window
                         .next_frame
-                        .record_named_element(name, bounds, visible);
-                }
+                        .record_named_element(name, bounds, visible)
+                });
 
                 self.paint_hover_group_handler(window, cx);
 
@@ -2856,6 +2856,11 @@ impl Interactivity {
                         });
                     });
                 });
+
+                #[cfg(any(test, feature = "headless"))]
+                if let Some(named) = named {
+                    window.next_frame.end_named_element(named);
+                }
 
                 ((), element_state)
             },
