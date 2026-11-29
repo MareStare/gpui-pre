@@ -1175,6 +1175,9 @@ pub(crate) struct DeferredDraw {
     text_style_stack: Vec<TextStyleRefinement>,
     content_mask: Option<ContentMask<Pixels>>,
     rem_size: Pixels,
+    /// Whether the element defers from inside an element that is inert to
+    /// the focus.
+    focus_inert: bool,
     element: Option<AnyElement>,
     absolute_offset: Point<Pixels>,
     prepaint_range: Range<PrepaintStateIndex>,
@@ -1538,9 +1541,14 @@ pub struct Window {
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
-    /// Whether a tab step moved the focus since the last draw. The next
-    /// draw scrolls the new focus into view.
+    /// Whether a tab step moved the focus since the last draw.
     tab_step_pending: bool,
+    /// The element that the next draw scrolls into view: the new focus of
+    /// a tab step, or the element of [`Window::reveal`].
+    focus_reveal: Option<FocusId>,
+    /// Whether the element that draws is inside an element that is inert
+    /// to the focus.
+    focus_inert: bool,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -2781,6 +2789,8 @@ impl Window {
             element_opacity: 1.0,
             requested_autoscroll: None,
             tab_step_pending: false,
+            focus_reveal: None,
+            focus_inert: false,
             last_text_input_configuration: None,
             focused_text_input: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -3160,7 +3170,36 @@ impl Window {
         if self.focus != Some(handle.id) {
             self.focus(handle, cx);
             self.tab_step_pending = true;
+            self.focus_reveal = Some(handle.id);
         }
+    }
+
+    /// Scrolls each scroll container around the element of `handle` the
+    /// least distance that shows it, as a tab step to it does. The scroll
+    /// happens in the next draw.
+    pub fn reveal(&mut self, handle: &FocusHandle) {
+        self.focus_reveal = Some(handle.id);
+        self.refresh();
+    }
+
+    /// The element that this draw scrolls into view.
+    pub(crate) fn focus_reveal(&self) -> Option<FocusId> {
+        self.focus_reveal
+    }
+
+    /// Whether the element that draws is inside an element that is inert
+    /// to the focus.
+    pub(crate) fn focus_inert(&self) -> bool {
+        self.focus_inert
+    }
+
+    /// Runs `f` inside an element that is inert to the focus when `inert`.
+    pub(crate) fn with_focus_inert<R>(&mut self, inert: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = self.focus_inert;
+        self.focus_inert |= inert;
+        let result = f(self);
+        self.focus_inert = outer;
+        result
     }
 
     /// Whether a tab step moved the focus and the window has not drawn the
@@ -4559,6 +4598,7 @@ impl Window {
                 .retain(|listener| listener(&event, self, cx));
         }
         self.tab_step_pending = false;
+        self.focus_reveal = None;
 
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.record_entities_accessed(cx);
@@ -4904,7 +4944,15 @@ impl Window {
             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
 
             for deferred_draw_ix in traversal_order {
-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
+                let (
+                    element,
+                    parent_node,
+                    current_view,
+                    rem_size,
+                    focus_inert,
+                    absolute_offset,
+                    prepaint_range,
+                ) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
@@ -4915,6 +4963,7 @@ impl Window {
                         deferred_draw.parent_node,
                         deferred_draw.current_view,
                         deferred_draw.rem_size,
+                        deferred_draw.focus_inert,
                         deferred_draw.absolute_offset,
                         deferred_draw.prepaint_range.clone(),
                     )
@@ -4928,10 +4977,15 @@ impl Window {
                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                         self.with_rendered_view(current_view, |window| {
                             window.with_rem_size(Some(rem_size), |window| {
-                                window.with_absolute_element_offset(absolute_offset, |window| {
-                                    window.with_content_mask(content_mask, |window| {
-                                        element.prepaint(window, cx);
-                                    });
+                                window.with_focus_inert(focus_inert, |window| {
+                                    window.with_absolute_element_offset(
+                                        absolute_offset,
+                                        |window| {
+                                            window.with_content_mask(content_mask, |window| {
+                                                element.prepaint(window, cx);
+                                            });
+                                        },
+                                    );
                                 });
                             });
                         });
@@ -4985,7 +5039,9 @@ impl Window {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
                         window.with_content_mask(content_mask, |window| {
                             window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                element.paint(window, cx);
+                                window.with_focus_inert(deferred_draw.focus_inert, |window| {
+                                    element.paint(window, cx);
+                                });
                             });
                         })
                     })
@@ -5074,6 +5130,7 @@ impl Window {
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     content_mask: deferred_draw.content_mask,
                     rem_size: deferred_draw.rem_size,
+                    focus_inert: deferred_draw.focus_inert,
                     priority: deferred_draw.priority,
                     element: None,
                     absolute_offset: deferred_draw.absolute_offset,
@@ -5624,6 +5681,7 @@ impl Window {
             text_style_stack: self.text_style_stack.clone(),
             content_mask,
             rem_size: self.rem_size(),
+            focus_inert: self.focus_inert,
             priority,
             element: Some(element),
             absolute_offset,
