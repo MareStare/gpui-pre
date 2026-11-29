@@ -9979,10 +9979,12 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "inspector", debug_assertions))]
     struct TextCell {
         renders: usize,
     }
 
+    #[cfg(any(feature = "inspector", debug_assertions))]
     impl Render for TextCell {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             self.renders += 1;
@@ -9990,11 +9992,13 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "inspector", debug_assertions))]
     struct TextRow {
         leads: Vec<&'static str>,
         cell: Entity<TextCell>,
     }
 
+    #[cfg(any(feature = "inspector", debug_assertions))]
     impl Render for TextRow {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div()
@@ -10010,6 +10014,8 @@ mod tests {
                         .clone()
                         .cached(StyleRefinement::default().w(px(100.)).h(px(20.))),
                 )
+                // An empty line shows nothing and takes no line of the text.
+                .child("")
                 .child(
                     div()
                         .debug_selector(|| "HIDDEN".into())
@@ -10022,6 +10028,7 @@ mod tests {
 
     /// A named element takes the text that it and its descendants paint, also in a frame that
     /// reuses the paint of a cached view after other text.
+    #[cfg(any(feature = "inspector", debug_assertions))]
     #[gpui::test]
     fn test_named_elements_take_their_painted_text(cx: &mut TestAppContext) {
         let window = cx.open_window(size(px(800.), px(600.)), |_, cx| TextRow {

@@ -118,9 +118,10 @@ gpui-pre version goes.
   element that takes presses. In a build with debug selectors, the frame
   records the text of each shaped line that paints, and
   `PaintedElement::text` gives the lines that a named element and its
-  descendants paint in place, joined with line breaks. `Window::render_to_image` works in every build: the wgpu
-  renderer draws the scene to an offscreen texture and reads it back, also
-  for X11 and Wayland windows.
+  descendants paint in place, joined with line breaks.
+  `Window::render_to_image` works in every build: the wgpu renderer draws
+  the scene to an offscreen texture and reads it back, also for X11 and
+  Wayland windows.
 - Resize on the test platform: `Window::resize` resizes a test window in a
   later task, through its resize callback, as a platform delivers a resize
   as a window event. The layout of the window then takes the size.

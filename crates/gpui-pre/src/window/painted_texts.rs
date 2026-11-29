@@ -21,8 +21,11 @@ mod recorded {
     pub(crate) type TextRange = Range<usize>;
 
     impl PaintedTexts {
+        /// Records a line of text. An empty line shows nothing, so it is left out.
         pub(crate) fn push(&mut self, text: &SharedString) {
-            self.0.push(text.clone());
+            if !text.is_empty() {
+                self.0.push(text.clone());
+            }
         }
 
         pub(crate) fn clear(&mut self) {
