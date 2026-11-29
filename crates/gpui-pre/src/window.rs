@@ -71,6 +71,8 @@ use uuid::Uuid;
 pub(crate) mod a11y;
 mod mouse_hover;
 mod native_view;
+#[cfg(any(test, feature = "headless"))]
+mod painted_texts;
 mod prompts;
 mod tooltip_place;
 
@@ -1209,12 +1211,8 @@ pub(crate) struct Frame {
     pub(crate) animating: bool,
     #[cfg(any(test, feature = "headless"))]
     named_elements: Vec<NamedElement>,
-    /// The text of each line that the frame paints, in paint order.
-    #[cfg(all(
-        any(test, feature = "headless"),
-        any(feature = "inspector", debug_assertions)
-    ))]
-    painted_texts: Vec<SharedString>,
+    #[cfg(any(test, feature = "headless"))]
+    painted_texts: painted_texts::PaintedTexts,
     /// Each quad as its element painted it, before the scene splits it.
     #[cfg(any(test, feature = "test-support"))]
     painted_quads: Vec<Quad>,
@@ -1273,9 +1271,8 @@ pub(crate) struct NamedElement {
     /// The part of `bounds` inside the content masks of the ancestors of the element.
     visible: Bounds<Pixels>,
 
-    /// The range of the painted texts of the frame that the element and its descendants paint.
-    #[cfg(any(feature = "inspector", debug_assertions))]
-    texts: Range<usize>,
+    /// The painted texts of the frame that the element and its descendants paint.
+    texts: painted_texts::TextRange,
 }
 
 /// A named element of the most recently rendered frame.
@@ -1297,18 +1294,12 @@ impl<'a> PaintedElement<'a> {
         self.element.visible
     }
 
-    /// Each line of text that the element and its descendants paint, in paint order, joined
-    /// with line breaks. `None` in a build with no debug selectors, which records no text.
+    /// Each line of shaped text that the element and its descendants paint, in paint order,
+    /// joined with line breaks. A line that a content mask clips counts. A deferred descendant
+    /// paints after the element and is left out. `None` in a build with no debug selectors,
+    /// which records no text.
     pub fn text(&self) -> Option<String> {
-        #[cfg(any(feature = "inspector", debug_assertions))]
-        {
-            Some(self.frame.painted_texts[self.element.texts.clone()].join("\n"))
-        }
-        #[cfg(not(any(feature = "inspector", debug_assertions)))]
-        {
-            let _ = self.frame;
-            None
-        }
+        self.frame.painted_texts.join(&self.element.texts)
     }
 }
 
@@ -1317,11 +1308,8 @@ pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "headless"))]
     named_elements_index: usize,
-    #[cfg(all(
-        any(test, feature = "headless"),
-        any(feature = "inspector", debug_assertions)
-    ))]
-    painted_texts_index: usize,
+    #[cfg(any(test, feature = "headless"))]
+    painted_texts_index: painted_texts::TextMark,
     #[cfg(any(test, feature = "test-support"))]
     painted_quads_index: usize,
     mouse_listeners_index: usize,
@@ -1335,7 +1323,7 @@ pub(crate) struct PaintIndex {
 
 impl Frame {
     /// Records an element with a name and gives its index. The element takes the text that
-    /// paints until [`Frame::end_named_element`] with the index.
+    /// paints until its paint ends.
     #[cfg(any(test, feature = "headless"))]
     pub(crate) fn record_named_element(
         &mut self,
@@ -1347,19 +1335,16 @@ impl Frame {
             name,
             bounds,
             visible,
-            #[cfg(any(feature = "inspector", debug_assertions))]
-            texts: self.painted_texts.len()..self.painted_texts.len(),
+            texts: self.painted_texts.start(),
         });
         self.named_elements.len() - 1
     }
 
     /// Ends the paint of the named element at `index`.
     #[cfg(any(test, feature = "headless"))]
-    pub(crate) fn end_named_element(&mut self, _index: usize) {
-        #[cfg(any(feature = "inspector", debug_assertions))]
-        {
-            self.named_elements[_index].texts.end = self.painted_texts.len();
-        }
+    pub(crate) fn end_named_element(&mut self, index: usize) {
+        let texts = &mut self.named_elements[index].texts;
+        self.painted_texts.end(texts);
     }
 
     /// Copies the named elements of the paint `range` of the `rendered` frame, with their texts.
@@ -1367,30 +1352,19 @@ impl Frame {
     fn reuse_named_elements(&mut self, rendered: &Frame, range: &Range<PaintIndex>) {
         let elements = &rendered.named_elements
             [range.start.named_elements_index..range.end.named_elements_index];
-        #[cfg(not(any(feature = "inspector", debug_assertions)))]
-        self.named_elements.extend_from_slice(elements);
-        #[cfg(any(feature = "inspector", debug_assertions))]
-        {
-            let texts = range.start.painted_texts_index..range.end.painted_texts_index;
-            let shift = self.painted_texts.len();
-            let moved = |at: usize| at - texts.start + shift;
-            self.named_elements
-                .extend(elements.iter().map(|element| NamedElement {
-                    texts: moved(element.texts.start)..moved(element.texts.end),
-                    ..element.clone()
-                }));
-            self.painted_texts
-                .extend_from_slice(&rendered.painted_texts[texts]);
-        }
+        let texts = range.start.painted_texts_index..range.end.painted_texts_index;
+        let moved = self.painted_texts.reuse(&rendered.painted_texts, texts);
+        self.named_elements
+            .extend(elements.iter().map(|element| NamedElement {
+                texts: moved(&element.texts),
+                ..element.clone()
+            }));
     }
 
     /// Records the text of a line that paints.
-    pub(crate) fn record_painted_text(&mut self, _text: &SharedString) {
-        #[cfg(all(
-            any(test, feature = "headless"),
-            any(feature = "inspector", debug_assertions)
-        ))]
-        self.painted_texts.push(_text.clone());
+    #[cfg(any(test, feature = "headless"))]
+    pub(crate) fn record_painted_text(&mut self, text: &SharedString) {
+        self.painted_texts.push(text);
     }
 
     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
@@ -1415,11 +1389,8 @@ impl Frame {
 
             #[cfg(any(test, feature = "headless"))]
             named_elements: Vec::new(),
-            #[cfg(all(
-                any(test, feature = "headless"),
-                any(feature = "inspector", debug_assertions)
-            ))]
-            painted_texts: Vec::new(),
+            #[cfg(any(test, feature = "headless"))]
+            painted_texts: Default::default(),
 
             #[cfg(any(test, feature = "test-support"))]
             painted_quads: Vec::new(),
@@ -1454,10 +1425,7 @@ impl Frame {
 
         #[cfg(any(test, feature = "headless"))]
         self.named_elements.clear();
-        #[cfg(all(
-            any(test, feature = "headless"),
-            any(feature = "inspector", debug_assertions)
-        ))]
+        #[cfg(any(test, feature = "headless"))]
         self.painted_texts.clear();
 
         #[cfg(any(test, feature = "test-support"))]
@@ -5085,11 +5053,8 @@ impl Window {
             scene_index: self.next_frame.scene.len(),
             #[cfg(any(test, feature = "headless"))]
             named_elements_index: self.next_frame.named_elements.len(),
-            #[cfg(all(
-                any(test, feature = "headless"),
-                any(feature = "inspector", debug_assertions)
-            ))]
-            painted_texts_index: self.next_frame.painted_texts.len(),
+            #[cfg(any(test, feature = "headless"))]
+            painted_texts_index: self.next_frame.painted_texts.mark(),
             #[cfg(any(test, feature = "test-support"))]
             painted_quads_index: self.next_frame.painted_quads.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
