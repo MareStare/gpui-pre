@@ -66,10 +66,10 @@ fn a_headless_app_draws_a_frame_and_runs_its_quit_callbacks() {
         cx.open_window(WindowOptions::default(), |window, cx| {
             seen_scale.set(window.scale_factor());
             window.on_next_frame(move |window, cx| {
-                let names = window.named_element_bounds();
+                let names = window.named_elements();
                 seen_names.set(
                     names
-                        .map(|(name, bounds)| (name.to_owned(), bounds))
+                        .map(|element| (element.name().to_owned(), element.visible_bounds()))
                         .collect(),
                 );
                 cx.quit();
