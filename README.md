@@ -97,12 +97,14 @@ gpui-pre version goes.
   adapter of `ZED_DEVICE_ID`. The first window panics when no adapter has
   the name. A recovery from a lost device with no such adapter fails, and
   the renderer counts it as a failed frame and tries again.
-- Adapter gate: `set_adapter_gate` sets an `AdapterGate` of the app. The
-  wgpu window renderer asks it about each adapter right before the try of
-  the adapter, and tells it when the try fails with an error. The app can
-  write down the adapter before the try, so a driver that crashes the
-  process in the try leaves a record, and refuse that adapter at the next
-  start. The headless renderer does not ask the gate. `WgpuContext::instance`
+- Adapter policy: `set_adapter_policy` sets an `AdapterPolicy` of the app.
+  The wgpu window renderer gives it the adapters of each instance in the
+  order of their tries, ranks the adapters it prefers below those of
+  `WGPU_ADAPTER_NAME` and `ZED_DEVICE_ID`, asks it about each adapter right
+  before the try of the adapter, and tells it when the try fails with an
+  error. The app can write down the adapter before the try, so a driver
+  that crashes the process in the try leaves a record, and refuse that
+  adapter at the next start. The headless renderer does not ask the policy. `WgpuContext::instance`
   and `WgpuContext::create_device` are public, so the app can test an
   adapter in a child process with the instance and the device of a window.
 - Cached views: a cached view keeps its window control areas, such as
