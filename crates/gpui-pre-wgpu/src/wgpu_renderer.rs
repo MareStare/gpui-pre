@@ -2551,8 +2551,8 @@ fn create_context_and_surface(
 ) -> Result<(WgpuContext, wgpu::Surface<'static>), ContextError> {
     let mut missing_name = None;
     let mut last_error = None;
-    for backends in WgpuContext::backend_groups() {
-        let instance = WgpuContext::instance(source.display(), backends);
+    for group in WgpuContext::backend_groups() {
+        let instance = WgpuContext::instance(source.display(), &group);
         let created = match source.create_surface(&instance) {
             Ok(surface) => time_startup_stage("wgpu-context", || {
                 WgpuContext::new(instance, &surface, config, compositor_gpu, reject_software)
@@ -2564,7 +2564,7 @@ fn create_context_and_surface(
             Ok(created) => return Ok(created),
             Err(error) => error,
         };
-        log::info!("No adapter on {backends:?} can draw to the window: {error}");
+        log::info!("No adapter on {group} can draw to the window: {error}");
         match error {
             ContextError::NoAdapterNamed(name) => missing_name = Some(name),
             ContextError::Uncategorized(error) => last_error = Some(error),

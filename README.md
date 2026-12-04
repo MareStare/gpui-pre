@@ -82,6 +82,12 @@ gpui-pre version goes.
   Windows each backend gets an instance of its own, so no instance with
   Vulkan and DX12 drops after use. DX12 comes first: on a display of an
   NVIDIA GPU, a Vulkan window shows black frames while it moves.
+- Backend options of the app: `set_backend_options` sets the function that
+  gives the backend options of each instance, such as the DX12 shader
+  compiler. A DX12 instance that compiles with DXC is followed by one that
+  compiles with FXC: wgpu hides an adapter without shader model 6.0 from an
+  instance with DXC. `WgpuContext::backend_groups_of` gives the groups of
+  the given backends, so a probe finds an adapter as a window does.
 - Device loss recovery: the wgpu window renderer of macOS and Windows makes
   a new device after a lost one, and asks the next frame to build the scene
   again. The renderer keeps its settings, such as the text contrast and the

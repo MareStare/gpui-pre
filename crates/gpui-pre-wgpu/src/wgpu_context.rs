@@ -2,6 +2,8 @@
 #[cfg(not(target_family = "wasm"))]
 use crate::adapter_policy::{AdapterPolicy, adapter_policy};
 #[cfg(not(target_family = "wasm"))]
+use crate::backend_options::backend_options;
+#[cfg(not(target_family = "wasm"))]
 use crate::{WgpuRenderer, WgpuSurfaceConfig};
 #[cfg(not(target_family = "wasm"))]
 use anyhow::Context as _;
@@ -209,8 +211,12 @@ impl WgpuContext {
         static INSTANCE: std::sync::LazyLock<wgpu::Instance> = std::sync::LazyLock::new(|| {
             let backends = WgpuContext::backend_groups()
                 .into_iter()
-                .fold(wgpu::Backends::empty(), |all, group| all | group);
-            WgpuContext::instance(None, backends)
+                .fold(wgpu::Backends::empty(), |all, group| all | group.backends);
+            let group = BackendGroup {
+                backends,
+                options: backend_options(),
+            };
+            WgpuContext::instance(None, &group)
         });
         INSTANCE.clone()
     }
@@ -522,21 +528,30 @@ impl WgpuContext {
     /// own path. On a display of an NVIDIA GPU, that path shows black frames while the
     /// window moves. A DX12 start costs 200 to 400 ms more on an Intel UHD iGPU.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn backend_groups() -> Vec<wgpu::Backends> {
+    pub fn backend_groups() -> Vec<BackendGroup> {
         let from_env = wgpu::Backends::from_env();
-        if cfg!(windows) {
+        let backends = if cfg!(windows) {
             one_backend_each(from_env.unwrap_or(wgpu::Backends::DX12 | wgpu::Backends::VULKAN))
         } else if cfg!(target_vendor = "apple") {
             vec![from_env.unwrap_or(wgpu::Backends::METAL)]
         } else {
             vec![from_env.unwrap_or(wgpu::Backends::VULKAN | wgpu::Backends::GL)]
-        }
+        };
+        Self::backend_groups_of(backends)
+    }
+
+    /// The groups of `backends`, with the backend options of the app. A DX12 group that
+    /// compiles with DXC is followed by one that compiles with FXC, for an adapter
+    /// without shader model 6.0.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn backend_groups_of(backends: Vec<wgpu::Backends>) -> Vec<BackendGroup> {
+        with_fxc_after_dxc(backends, &backend_options())
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(
         display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
-        backends: wgpu::Backends,
+        group: &BackendGroup,
     ) -> wgpu::Instance {
         // The renderer makes no indirect draws. Indirect call validation costs a compute
         // pipeline at device creation and, on DX12, three command signatures for each
@@ -547,9 +562,9 @@ impl WgpuContext {
             .difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL)
             .with_env();
         wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
+            backends: group.backends,
             flags,
-            backend_options: wgpu::BackendOptions::from_env_or_default(),
+            backend_options: group.options.clone(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
             display,
         })
@@ -975,6 +990,57 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     u32::from_str_radix(id, 16).context("parsing PCI ID as hex")
 }
 
+/// The backends that the windows try in one instance, with the options of the instance.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Debug)]
+pub struct BackendGroup {
+    pub backends: wgpu::Backends,
+    pub options: wgpu::BackendOptions,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl std::fmt::Display for BackendGroup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.backends)?;
+        if self.backends.contains(wgpu::Backends::DX12) {
+            write!(f, " with {:?}", self.options.dx12.shader_compiler)?;
+        }
+        Ok(())
+    }
+}
+
+/// A group for each set of `backends` with `options`. DXC needs shader model 6.0, and
+/// wgpu hides a DX12 adapter without it from an instance that compiles with DXC. So
+/// a DX12 group that compiles with FXC follows each one that compiles with DXC.
+#[cfg(not(target_family = "wasm"))]
+fn with_fxc_after_dxc(
+    backends: Vec<wgpu::Backends>,
+    options: &wgpu::BackendOptions,
+) -> Vec<BackendGroup> {
+    let fxc = wgpu::BackendOptions {
+        dx12: wgpu::Dx12BackendOptions {
+            shader_compiler: wgpu::Dx12Compiler::Fxc,
+            ..options.dx12.clone()
+        },
+        ..options.clone()
+    };
+    let dxc = !matches!(options.dx12.shader_compiler, wgpu::Dx12Compiler::Fxc);
+    backends
+        .into_iter()
+        .flat_map(|backends| {
+            let group = BackendGroup {
+                backends,
+                options: options.clone(),
+            };
+            let fallback = (dxc && backends.contains(wgpu::Backends::DX12)).then(|| BackendGroup {
+                backends,
+                options: fxc.clone(),
+            });
+            std::iter::once(group).chain(fallback)
+        })
+        .collect()
+}
+
 /// Each backend of `backends` as a group of its own: DX12, Vulkan and GL first, then the
 /// others.
 #[cfg(not(target_family = "wasm"))]
@@ -998,7 +1064,7 @@ fn one_backend_each(backends: wgpu::Backends) -> Vec<wgpu::Backends> {
 mod tests {
     use super::{
         CompositorGpuHint, DeviceErrorState, adapter_name_matches, adapter_rank, admitted,
-        device_type_priority, one_backend_each, parse_pci_id,
+        device_type_priority, one_backend_each, parse_pci_id, with_fxc_after_dxc,
     };
     use crate::AdapterPolicy;
     use parking_lot::Mutex;
@@ -1118,6 +1184,40 @@ mod tests {
         );
         assert!(adapter_name_matches(&intel.name, "intel(r) uhd"));
         assert!(!adapter_name_matches(&intel.name, "radeon"));
+    }
+
+    #[test]
+    fn a_dx12_group_with_fxc_follows_each_one_with_dxc() {
+        use wgpu::{BackendOptions, Backends, Dx12Compiler};
+        let dxc = BackendOptions {
+            dx12: wgpu::Dx12BackendOptions {
+                shader_compiler: Dx12Compiler::DynamicDxc {
+                    dxc_path: "dxcompiler.dll".into(),
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let groups = with_fxc_after_dxc(vec![Backends::DX12, Backends::VULKAN], &dxc)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            groups,
+            [
+                "Backends(DX12) with DynamicDxc { dxc_path: \"dxcompiler.dll\" }",
+                "Backends(DX12) with Fxc",
+                "Backends(VULKAN)",
+            ]
+        );
+        let fxc = BackendOptions {
+            dx12: wgpu::Dx12BackendOptions {
+                shader_compiler: Dx12Compiler::Fxc,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(with_fxc_after_dxc(vec![Backends::DX12], &fxc).len(), 1);
     }
 
     #[test]
