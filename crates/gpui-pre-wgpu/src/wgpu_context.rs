@@ -2,7 +2,7 @@
 #[cfg(not(target_family = "wasm"))]
 use crate::adapter_policy::{AdapterPolicy, adapter_policy};
 #[cfg(not(target_family = "wasm"))]
-use crate::backend_options::backend_options;
+use crate::backend_options::{BackendGroup, backend_options, with_fxc_after_dxc};
 #[cfg(not(target_family = "wasm"))]
 use crate::{WgpuRenderer, WgpuSurfaceConfig};
 #[cfg(not(target_family = "wasm"))]
@@ -149,7 +149,7 @@ impl WgpuContext {
         surface: &wgpu::Surface<'_>,
         config: &WgpuSurfaceConfig,
         compositor_gpu: Option<CompositorGpuHint>,
-        reject_software: bool,
+        kind: AdapterKind,
     ) -> Result<Self, ContextError> {
         let device_id_filter = Self::device_id_filter();
         let adapter_name = Self::adapter_name_filter();
@@ -164,7 +164,7 @@ impl WgpuContext {
                 surface,
                 config,
                 compositor_gpu.as_ref(),
-                reject_software,
+                kind,
             ))?;
 
         Ok(Self::from_native_adapter_and_device(
@@ -528,7 +528,7 @@ impl WgpuContext {
     /// own path. On a display of an NVIDIA GPU, that path shows black frames while the
     /// window moves. A DX12 start costs 200 to 400 ms more on an Intel UHD iGPU.
     #[cfg(not(target_family = "wasm"))]
-    pub fn backend_groups() -> Vec<BackendGroup> {
+    pub(crate) fn backend_groups() -> Vec<BackendGroup> {
         let from_env = wgpu::Backends::from_env();
         let backends = if cfg!(windows) {
             one_backend_each(from_env.unwrap_or(wgpu::Backends::DX12 | wgpu::Backends::VULKAN))
@@ -598,7 +598,7 @@ impl WgpuContext {
         surface: &wgpu::Surface<'_>,
         config: &WgpuSurfaceConfig,
         compositor_gpu: Option<&CompositorGpuHint>,
-        reject_software: bool,
+        kind: AdapterKind,
     ) -> Result<
         (
             wgpu::Adapter,
@@ -651,7 +651,7 @@ impl WgpuContext {
             let info = adapter.get_info();
 
             let named = adapter_name.is_some_and(|name| adapter_name_matches(&info.name, name));
-            if !admitted(&info, named, reject_software, policy) {
+            if !admitted(&info, named, kind, policy) {
                 continue;
             }
 
@@ -845,19 +845,34 @@ impl WgpuContext {
     }
 }
 
-/// Tells whether a window tries the adapter. A software adapter passes only when
-/// `WGPU_ADAPTER_NAME` names it or software is allowed. The policy sees only the
-/// adapters that pass that rule.
+/// The kind of adapters that a window tries in one pass over the groups.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdapterKind {
+    /// The adapters of a GPU, and a software adapter that `WGPU_ADAPTER_NAME` names.
+    Hardware,
+
+    /// The software adapters, such as WARP and llvmpipe.
+    Software,
+}
+
+/// Tells whether a window tries the adapter in a pass over the adapters of `kind`.
+/// The policy sees only the adapters of that kind.
 #[cfg(not(target_family = "wasm"))]
 fn admitted(
     info: &wgpu::AdapterInfo,
     named: bool,
-    reject_software: bool,
+    kind: AdapterKind,
     policy: Option<&dyn AdapterPolicy>,
 ) -> bool {
-    if reject_software && info.device_type == wgpu::DeviceType::Cpu && !named {
+    let software = info.device_type == wgpu::DeviceType::Cpu;
+    let of_kind = match kind {
+        AdapterKind::Hardware => !software || named,
+        AdapterKind::Software => software && !named,
+    };
+    if !of_kind {
         log::info!(
-            "Skipping software renderer: {} ({:?})",
+            "Skipping adapter of another kind than {kind:?}: {} ({:?})",
             info.name,
             info.backend
         );
@@ -990,57 +1005,6 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     u32::from_str_radix(id, 16).context("parsing PCI ID as hex")
 }
 
-/// The backends that the windows try in one instance, with the options of the instance.
-#[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Debug)]
-pub struct BackendGroup {
-    pub backends: wgpu::Backends,
-    pub options: wgpu::BackendOptions,
-}
-
-#[cfg(not(target_family = "wasm"))]
-impl std::fmt::Display for BackendGroup {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self.backends)?;
-        if self.backends.contains(wgpu::Backends::DX12) {
-            write!(f, " with {:?}", self.options.dx12.shader_compiler)?;
-        }
-        Ok(())
-    }
-}
-
-/// A group for each set of `backends` with `options`. DXC needs shader model 6.0, and
-/// wgpu hides a DX12 adapter without it from an instance that compiles with DXC. So
-/// a DX12 group that compiles with FXC follows each one that compiles with DXC.
-#[cfg(not(target_family = "wasm"))]
-fn with_fxc_after_dxc(
-    backends: Vec<wgpu::Backends>,
-    options: &wgpu::BackendOptions,
-) -> Vec<BackendGroup> {
-    let fxc = wgpu::BackendOptions {
-        dx12: wgpu::Dx12BackendOptions {
-            shader_compiler: wgpu::Dx12Compiler::Fxc,
-            ..options.dx12.clone()
-        },
-        ..options.clone()
-    };
-    let dxc = !matches!(options.dx12.shader_compiler, wgpu::Dx12Compiler::Fxc);
-    backends
-        .into_iter()
-        .flat_map(|backends| {
-            let group = BackendGroup {
-                backends,
-                options: options.clone(),
-            };
-            let fallback = (dxc && backends.contains(wgpu::Backends::DX12)).then(|| BackendGroup {
-                backends,
-                options: fxc.clone(),
-            });
-            std::iter::once(group).chain(fallback)
-        })
-        .collect()
-}
-
 /// Each backend of `backends` as a group of its own: DX12, Vulkan and GL first, then the
 /// others.
 #[cfg(not(target_family = "wasm"))]
@@ -1062,9 +1026,10 @@ fn one_backend_each(backends: wgpu::Backends) -> Vec<wgpu::Backends> {
 
 #[cfg(test)]
 mod tests {
+    use super::AdapterKind::{Hardware, Software};
     use super::{
         CompositorGpuHint, DeviceErrorState, adapter_name_matches, adapter_rank, admitted,
-        device_type_priority, one_backend_each, parse_pci_id, with_fxc_after_dxc,
+        device_type_priority, one_backend_each, parse_pci_id,
     };
     use crate::AdapterPolicy;
     use parking_lot::Mutex;
@@ -1101,7 +1066,7 @@ mod tests {
     }
 
     #[test]
-    fn the_policy_sees_each_adapter_that_passes_the_software_rule() {
+    fn the_policy_sees_each_adapter_of_the_kind_of_the_pass() {
         let adapter = |name: &str, device_type| wgpu::AdapterInfo {
             name: name.to_owned(),
             ..wgpu::AdapterInfo::new(device_type, wgpu::Backend::Vulkan)
@@ -1111,17 +1076,21 @@ mod tests {
         let software = adapter("llvmpipe", wgpu::DeviceType::Cpu);
         let policy = NamePolicy::new("Crashing GPU", "");
 
-        assert!(admitted(&gpu, false, true, Some(&policy)));
-        assert!(!admitted(&crashing, false, true, Some(&policy)));
-        assert!(!admitted(&software, false, true, Some(&policy)));
-        assert!(admitted(&software, true, true, Some(&policy)));
-        assert!(admitted(&crashing, false, true, None));
+        assert!(admitted(&gpu, false, Hardware, Some(&policy)));
+        assert!(!admitted(&crashing, false, Hardware, Some(&policy)));
+        assert!(!admitted(&software, false, Hardware, Some(&policy)));
+        assert!(admitted(&software, true, Hardware, Some(&policy)));
+        assert!(admitted(&crashing, false, Hardware, None));
+        assert!(admitted(&software, false, Software, Some(&policy)));
+        assert!(!admitted(&gpu, false, Software, Some(&policy)));
+        assert!(!admitted(&software, true, Software, Some(&policy)));
         assert_eq!(
             *policy.seen.lock(),
             [
                 ("GPU".to_owned(), false),
                 ("Crashing GPU".to_owned(), false),
                 ("llvmpipe".to_owned(), true),
+                ("llvmpipe".to_owned(), false),
             ]
         );
     }
@@ -1184,40 +1153,6 @@ mod tests {
         );
         assert!(adapter_name_matches(&intel.name, "intel(r) uhd"));
         assert!(!adapter_name_matches(&intel.name, "radeon"));
-    }
-
-    #[test]
-    fn a_dx12_group_with_fxc_follows_each_one_with_dxc() {
-        use wgpu::{BackendOptions, Backends, Dx12Compiler};
-        let dxc = BackendOptions {
-            dx12: wgpu::Dx12BackendOptions {
-                shader_compiler: Dx12Compiler::DynamicDxc {
-                    dxc_path: "dxcompiler.dll".into(),
-                },
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let groups = with_fxc_after_dxc(vec![Backends::DX12, Backends::VULKAN], &dxc)
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            groups,
-            [
-                "Backends(DX12) with DynamicDxc { dxc_path: \"dxcompiler.dll\" }",
-                "Backends(DX12) with Fxc",
-                "Backends(VULKAN)",
-            ]
-        );
-        let fxc = BackendOptions {
-            dx12: wgpu::Dx12BackendOptions {
-                shader_compiler: Dx12Compiler::Fxc,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert_eq!(with_fxc_after_dxc(vec![Backends::DX12], &fxc).len(), 1);
     }
 
     #[test]

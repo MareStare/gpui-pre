@@ -17,7 +17,7 @@ mod window_renderer;
 #[cfg(not(target_family = "wasm"))]
 pub use adapter_policy::{AdapterPolicy, set_adapter_policy};
 #[cfg(not(target_family = "wasm"))]
-pub use backend_options::set_backend_options;
+pub use backend_options::{BackendGroup, set_backend_options};
 pub use cosmic_text_system::*;
 pub use wgpu;
 pub use wgpu_atlas::*;

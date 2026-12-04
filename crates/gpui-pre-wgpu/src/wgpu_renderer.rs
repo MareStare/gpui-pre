@@ -4,7 +4,7 @@ use crate::startup_log::time_startup_stage;
 #[cfg(not(target_family = "wasm"))]
 use crate::startup_log::{StartedRenderer, time_window_renderer};
 #[cfg(not(target_family = "wasm"))]
-use crate::wgpu_context::ContextError;
+use crate::wgpu_context::{AdapterKind, ContextError};
 use crate::wgpu_custom_surface::as_wgpu_surface;
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext, WgpuSurfaceFrame};
 use anyhow::{Context as _, Result};
@@ -2540,8 +2540,11 @@ pub(crate) fn present_mode(
 }
 
 /// Creates the context on the first group of backends with an adapter that can draw
-/// to the window. It fails with the error of a missing name only when no group has the
-/// adapter that `WGPU_ADAPTER_NAME` names.
+/// to the window. A hardware adapter of any group goes before a software one: a DX12
+/// adapter without shader model 6.0 shows only in the group that compiles with FXC,
+/// and the group with DXC before it shows the software adapter of DX12. It fails with
+/// the error of a missing name only when no group has the adapter that
+/// `WGPU_ADAPTER_NAME` names.
 #[cfg(not(target_family = "wasm"))]
 fn create_context_and_surface(
     source: &(impl SurfaceSource + ?Sized),
@@ -2549,25 +2552,32 @@ fn create_context_and_surface(
     config: &WgpuSurfaceConfig,
     reject_software: bool,
 ) -> Result<(WgpuContext, wgpu::Surface<'static>), ContextError> {
+    let kinds: &[AdapterKind] = if reject_software {
+        &[AdapterKind::Hardware]
+    } else {
+        &[AdapterKind::Hardware, AdapterKind::Software]
+    };
     let mut missing_name = None;
     let mut last_error = None;
-    for group in WgpuContext::backend_groups() {
-        let instance = WgpuContext::instance(source.display(), &group);
-        let created = match source.create_surface(&instance) {
-            Ok(surface) => time_startup_stage("wgpu-context", || {
-                WgpuContext::new(instance, &surface, config, compositor_gpu, reject_software)
-            })
-            .map(|context| (context, surface)),
-            Err(error) => Err(ContextError::Uncategorized(error)),
-        };
-        let error = match created {
-            Ok(created) => return Ok(created),
-            Err(error) => error,
-        };
-        log::info!("No adapter on {group} can draw to the window: {error}");
-        match error {
-            ContextError::NoAdapterNamed(name) => missing_name = Some(name),
-            ContextError::Uncategorized(error) => last_error = Some(error),
+    for &kind in kinds {
+        for group in WgpuContext::backend_groups() {
+            let instance = WgpuContext::instance(source.display(), &group);
+            let created = match source.create_surface(&instance) {
+                Ok(surface) => time_startup_stage("wgpu-context", || {
+                    WgpuContext::new(instance, &surface, config, compositor_gpu, kind)
+                })
+                .map(|context| (context, surface)),
+                Err(error) => Err(ContextError::Uncategorized(error)),
+            };
+            let error = match created {
+                Ok(created) => return Ok(created),
+                Err(error) => error,
+            };
+            log::info!("No {kind:?} adapter on {group} can draw to the window: {error}");
+            match error {
+                ContextError::NoAdapterNamed(name) => missing_name = Some(name),
+                ContextError::Uncategorized(error) => last_error = Some(error),
+            }
         }
     }
     Err(match (last_error, missing_name) {
