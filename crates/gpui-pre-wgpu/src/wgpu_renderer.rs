@@ -2543,7 +2543,8 @@ pub(crate) fn present_mode(
 /// to the window. The adapter that the user picks goes first, then the other GPUs,
 /// then the software adapters, each kind across all groups. A DX12 adapter without
 /// shader model 6.0 shows only in the group that compiles with FXC, and the group with
-/// DXC before it shows the other GPUs and the software adapter of DX12. It fails with
+/// DXC before it shows the other GPUs and the software adapter of DX12. A pass tries
+/// each adapter in the first group that lists it. It fails with
 /// the error of a missing name only when no group has the adapter that
 /// `WGPU_ADAPTER_NAME` names.
 #[cfg(not(target_family = "wasm"))]
@@ -2553,23 +2554,25 @@ fn create_context_and_surface(
     config: &WgpuSurfaceConfig,
     reject_software: bool,
 ) -> Result<(WgpuContext, wgpu::Surface<'static>), ContextError> {
-    let kinds: &[AdapterKind] = if reject_software {
-        &[AdapterKind::Picked, AdapterKind::Hardware]
-    } else {
-        &[
-            AdapterKind::Picked,
-            AdapterKind::Hardware,
-            AdapterKind::Software,
-        ]
-    };
+    let picked = WgpuContext::picks_adapter().then_some(AdapterKind::Picked);
+    let software = (!reject_software).then_some(AdapterKind::Software);
+    let kinds = [picked, Some(AdapterKind::Hardware), software];
     let mut missing_name = None;
     let mut last_error = None;
-    for &kind in kinds {
+    for kind in kinds.into_iter().flatten() {
+        let mut listed = std::collections::HashSet::new();
         for group in WgpuContext::backend_groups() {
             let instance = WgpuContext::instance(source.display(), &group);
             let created = match source.create_surface(&instance) {
                 Ok(surface) => time_startup_stage("wgpu-context", || {
-                    WgpuContext::new(instance, &surface, config, compositor_gpu, kind)
+                    WgpuContext::new(
+                        instance,
+                        &surface,
+                        config,
+                        compositor_gpu,
+                        kind,
+                        &mut listed,
+                    )
                 })
                 .map(|context| (context, surface)),
                 Err(error) => Err(ContextError::Uncategorized(error)),
@@ -2810,8 +2813,9 @@ mod tests {
     }
 
     /// The functions with a `select` between two float constants. The HLSL of naga
-    /// writes float literals with no suffix, so DXC makes such a `select` a double, and
-    /// a GPU without 64-bit floats rejects the pipeline.
+    /// writes float literals with no suffix, so DXC makes such a `select` a double.
+    /// DXIL has no double overload of a built-in function such as `dot`, so DXC rejects
+    /// the shader. Other double math needs a GPU with 64-bit floats.
     fn float_constant_selects(
         module: &naga::Module,
         info: &naga::valid::ModuleInfo,

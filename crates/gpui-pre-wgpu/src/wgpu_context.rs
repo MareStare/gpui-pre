@@ -10,6 +10,8 @@ use anyhow::Context as _;
 #[cfg(not(target_family = "wasm"))]
 use gpui_util::ResultExt;
 use parking_lot::Mutex;
+#[cfg(not(target_family = "wasm"))]
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use wgpu::TextureFormat;
@@ -150,6 +152,7 @@ impl WgpuContext {
         config: &WgpuSurfaceConfig,
         compositor_gpu: Option<CompositorGpuHint>,
         kind: AdapterKind,
+        listed: &mut HashSet<wgpu::AdapterInfo>,
     ) -> Result<Self, ContextError> {
         let device_id_filter = Self::device_id_filter();
         let adapter_name = Self::adapter_name_filter();
@@ -165,6 +168,7 @@ impl WgpuContext {
                 config,
                 compositor_gpu.as_ref(),
                 kind,
+                listed,
             ))?;
 
         Ok(Self::from_native_adapter_and_device(
@@ -340,6 +344,14 @@ impl WgpuContext {
             errors,
             device_generation: next_device_generation(),
         }
+    }
+
+    /// Tells whether the environment or the policy of the app can pick an adapter.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn picks_adapter() -> bool {
+        Self::adapter_name_filter().is_some()
+            || std::env::var_os("ZED_DEVICE_ID").is_some()
+            || adapter_policy().is_some_and(|policy| policy.prefers_any())
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -586,6 +598,8 @@ impl WgpuContext {
     }
 
     /// Select an adapter and create a device, testing that the surface can actually be configured.
+    /// It skips the adapters in `listed`, which an earlier group of the pass tried, and adds
+    /// the adapters of `instance` to it.
     /// This is the only reliable way to determine compatibility on hybrid GPU systems, where
     /// adapters may report surface compatibility via get_capabilities() but fail when actually
     /// configuring (e.g., NVIDIA reporting Vulkan Wayland support but failing because the
@@ -599,6 +613,7 @@ impl WgpuContext {
         config: &WgpuSurfaceConfig,
         compositor_gpu: Option<&CompositorGpuHint>,
         kind: AdapterKind,
+        listed: &mut HashSet<wgpu::AdapterInfo>,
     ) -> Result<
         (
             wgpu::Adapter,
@@ -627,10 +642,11 @@ impl WgpuContext {
             compositor_gpu,
             policy,
         )?;
+        let infos: Vec<_> = adapters.iter().map(wgpu::Adapter::get_info).collect();
         if let Some(policy) = policy {
-            let infos: Vec<_> = adapters.iter().map(wgpu::Adapter::get_info).collect();
             policy.listed(&infos);
         }
+        let listed_before = listed_before(&infos, listed);
 
         // Log all available adapters (in sorted order)
         log::info!("Found {} GPU adapter(s):", adapters.len());
@@ -647,8 +663,16 @@ impl WgpuContext {
         }
 
         // Test each adapter by creating a device and configuring the surface
-        for adapter in adapters {
+        for (adapter, listed_before) in adapters.into_iter().zip(listed_before) {
             let info = adapter.get_info();
+            if listed_before {
+                log::info!(
+                    "Skipping adapter that an earlier group lists: {} ({:?})",
+                    info.name,
+                    info.backend
+                );
+                continue;
+            }
 
             let named = adapter_name.is_some_and(|name| adapter_name_matches(&info.name, name));
             if !admitted(&info, named, device_id_filter, kind, policy) {
@@ -843,6 +867,18 @@ impl WgpuContext {
     pub fn errors(&self) -> &Arc<DeviceErrorState> {
         &self.errors
     }
+}
+
+/// Tells for each adapter of a group whether an earlier group of the pass listed it,
+/// and adds the adapters to `listed`.
+#[cfg(not(target_family = "wasm"))]
+fn listed_before(
+    infos: &[wgpu::AdapterInfo],
+    listed: &mut HashSet<wgpu::AdapterInfo>,
+) -> Vec<bool> {
+    let before = infos.iter().map(|info| listed.contains(info)).collect();
+    listed.extend(infos.iter().cloned());
+    before
 }
 
 /// The kind of adapters that a window tries in one pass over the groups. Each
@@ -1044,7 +1080,7 @@ mod tests {
     use super::AdapterKind::{Hardware, Picked, Software};
     use super::{
         CompositorGpuHint, DeviceErrorState, adapter_name_matches, adapter_rank, admitted,
-        device_type_priority, one_backend_each, parse_pci_id,
+        device_type_priority, listed_before, one_backend_each, parse_pci_id,
     };
     use crate::AdapterPolicy;
     use parking_lot::Mutex;
@@ -1131,6 +1167,27 @@ mod tests {
                 ("Chosen GPU".to_owned(), false),
                 ("Chosen GPU".to_owned(), false),
             ]
+        );
+    }
+
+    /// The DX12 group with FXC follows the one with DXC. It tries only the adapters
+    /// that the group with DXC hides, and a group tries an adapter that it lists twice.
+    #[test]
+    fn a_group_skips_the_adapters_of_an_earlier_group() {
+        let adapter = |name: &str, device_type| wgpu::AdapterInfo {
+            name: name.to_owned(),
+            ..wgpu::AdapterInfo::new(device_type, wgpu::Backend::Dx12)
+        };
+        let gpu = adapter("GPU", wgpu::DeviceType::DiscreteGpu);
+        let old = adapter("Shader model 5.1 GPU", wgpu::DeviceType::IntegratedGpu);
+        let warp = adapter("Microsoft Basic Render Driver", wgpu::DeviceType::Cpu);
+        let mut listed = std::collections::HashSet::new();
+
+        let dxc = [gpu.clone(), gpu.clone(), warp.clone()];
+        assert_eq!(listed_before(&dxc, &mut listed), [false, false, false]);
+        assert_eq!(
+            listed_before(&[gpu, old, warp], &mut listed),
+            [true, false, true]
         );
     }
 
