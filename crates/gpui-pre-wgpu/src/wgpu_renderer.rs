@@ -2540,9 +2540,10 @@ pub(crate) fn present_mode(
 }
 
 /// Creates the context on the first group of backends with an adapter that can draw
-/// to the window. A hardware adapter of any group goes before a software one: a DX12
-/// adapter without shader model 6.0 shows only in the group that compiles with FXC,
-/// and the group with DXC before it shows the software adapter of DX12. It fails with
+/// to the window. The adapter that the user picks goes first, then the other GPUs,
+/// then the software adapters, each kind across all groups. A DX12 adapter without
+/// shader model 6.0 shows only in the group that compiles with FXC, and the group with
+/// DXC before it shows the other GPUs and the software adapter of DX12. It fails with
 /// the error of a missing name only when no group has the adapter that
 /// `WGPU_ADAPTER_NAME` names.
 #[cfg(not(target_family = "wasm"))]
@@ -2553,9 +2554,13 @@ fn create_context_and_surface(
     reject_software: bool,
 ) -> Result<(WgpuContext, wgpu::Surface<'static>), ContextError> {
     let kinds: &[AdapterKind] = if reject_software {
-        &[AdapterKind::Hardware]
+        &[AdapterKind::Picked, AdapterKind::Hardware]
     } else {
-        &[AdapterKind::Hardware, AdapterKind::Software]
+        &[
+            AdapterKind::Picked,
+            AdapterKind::Hardware,
+            AdapterKind::Software,
+        ]
     };
     let mut missing_name = None;
     let mut last_error = None;
@@ -2798,9 +2803,47 @@ mod tests {
 
     fn validate_wgsl(source: &str, capabilities: naga::valid::Capabilities) {
         let module = naga::front::wgsl::parse_str(source).expect("shader should parse");
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
             .validate(&module)
             .expect("shader should validate");
+        assert_eq!(float_constant_selects(&module, &info), Vec::<String>::new());
+    }
+
+    /// The functions with a `select` between two float constants. The HLSL of naga
+    /// writes float literals with no suffix, so DXC makes such a `select` a double, and
+    /// a GPU without 64-bit floats rejects the pipeline.
+    fn float_constant_selects(
+        module: &naga::Module,
+        info: &naga::valid::ModuleInfo,
+    ) -> Vec<String> {
+        let functions = module.functions.iter().map(|(handle, function)| {
+            let name = function.name.clone().unwrap_or_default();
+            (name, function, &info[handle])
+        });
+        let entries = module
+            .entry_points
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                (
+                    entry.name.clone(),
+                    &entry.function,
+                    info.get_entry_point(index),
+                )
+            });
+        functions
+            .chain(entries)
+            .filter(|(_, function, info)| {
+                let kinds = naga::proc::ExpressionKindTracker::from_arena(&function.expressions);
+                function.expressions.iter().any(|(handle, expression)| {
+                    let float = info[handle].ty.inner_with(&module.types).scalar_kind()
+                        == Some(naga::ScalarKind::Float);
+                    matches!(*expression, naga::Expression::Select { accept, reject, .. }
+                        if float && kinds.is_const(accept) && kinds.is_const(reject))
+                })
+            })
+            .map(|(name, ..)| name)
+            .collect()
     }
 
     #[test]

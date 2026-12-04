@@ -651,7 +651,7 @@ impl WgpuContext {
             let info = adapter.get_info();
 
             let named = adapter_name.is_some_and(|name| adapter_name_matches(&info.name, name));
-            if !admitted(&info, named, kind, policy) {
+            if !admitted(&info, named, device_id_filter, kind, policy) {
                 continue;
             }
 
@@ -845,14 +845,19 @@ impl WgpuContext {
     }
 }
 
-/// The kind of adapters that a window tries in one pass over the groups.
+/// The kind of adapters that a window tries in one pass over the groups. Each
+/// adapter is of one kind.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdapterKind {
-    /// The adapters of a GPU, and a software adapter that `WGPU_ADAPTER_NAME` names.
+    /// The adapter that `WGPU_ADAPTER_NAME` names, and a GPU that `ZED_DEVICE_ID` or
+    /// the policy of the app picks.
+    Picked,
+
+    /// The other adapters of a GPU.
     Hardware,
 
-    /// The software adapters, such as WARP and llvmpipe.
+    /// The other software adapters, such as WARP and llvmpipe.
     Software,
 }
 
@@ -862,13 +867,19 @@ pub(crate) enum AdapterKind {
 fn admitted(
     info: &wgpu::AdapterInfo,
     named: bool,
+    device_id_filter: Option<u32>,
     kind: AdapterKind,
     policy: Option<&dyn AdapterPolicy>,
 ) -> bool {
     let software = info.device_type == wgpu::DeviceType::Cpu;
+    let picked = named
+        || !software
+            && (device_matches(info, device_id_filter)
+                || policy.is_some_and(|policy| policy.prefers(info)));
     let of_kind = match kind {
-        AdapterKind::Hardware => !software || named,
-        AdapterKind::Software => software && !named,
+        AdapterKind::Picked => picked,
+        AdapterKind::Hardware => !picked && !software,
+        AdapterKind::Software => !picked && software,
     };
     if !of_kind {
         log::info!(
@@ -889,6 +900,13 @@ fn admitted(
     true
 }
 
+/// Tells whether `ZED_DEVICE_ID`, the value of `device_id_filter`, picks the adapter.
+#[cfg(not(target_family = "wasm"))]
+fn device_matches(info: &wgpu::AdapterInfo, device_id_filter: Option<u32>) -> bool {
+    // Backends like OpenGL report device=0 for all adapters.
+    info.device != 0 && device_id_filter == Some(info.device)
+}
+
 /// The sort key of an adapter: a lower key goes first.
 #[cfg(not(target_family = "wasm"))]
 fn adapter_rank(
@@ -901,13 +919,10 @@ fn adapter_rank(
 ) -> (u8, u8, u8, u8, u8, u8) {
     let name_match =
         u8::from(!adapter_name.is_some_and(|name| adapter_name_matches(&info.name, name)));
+    let user_override = u8::from(!device_matches(info, device_id_filter));
     // Backends like OpenGL report device=0 for all adapters, so
     // device-based matching is only meaningful when non-zero.
     let device_known = info.device != 0;
-    let user_override: u8 = match device_id_filter {
-        Some(id) if device_known && info.device == id => 0,
-        _ => 1,
-    };
     let preferred = u8::from(!policy.is_some_and(|policy| policy.prefers(info)));
     let compositor_match: u8 = match compositor_gpu {
         Some(hint)
@@ -1026,7 +1041,7 @@ fn one_backend_each(backends: wgpu::Backends) -> Vec<wgpu::Backends> {
 
 #[cfg(test)]
 mod tests {
-    use super::AdapterKind::{Hardware, Software};
+    use super::AdapterKind::{Hardware, Picked, Software};
     use super::{
         CompositorGpuHint, DeviceErrorState, adapter_name_matches, adapter_rank, admitted,
         device_type_priority, one_backend_each, parse_pci_id,
@@ -1073,24 +1088,48 @@ mod tests {
         };
         let gpu = adapter("GPU", wgpu::DeviceType::DiscreteGpu);
         let crashing = adapter("Crashing GPU", wgpu::DeviceType::IntegratedGpu);
+        let chosen = adapter("Chosen GPU", wgpu::DeviceType::IntegratedGpu);
         let software = adapter("llvmpipe", wgpu::DeviceType::Cpu);
-        let policy = NamePolicy::new("Crashing GPU", "");
+        let warp = adapter("Chosen GPU", wgpu::DeviceType::Cpu);
+        let device = wgpu::AdapterInfo {
+            device: 0x28e0,
+            ..adapter("Device", wgpu::DeviceType::DiscreteGpu)
+        };
+        let policy = NamePolicy::new("Crashing GPU", "Chosen GPU");
+        let admitted = |info, named, kind, policy| admitted(info, named, None, kind, policy);
 
         assert!(admitted(&gpu, false, Hardware, Some(&policy)));
         assert!(!admitted(&crashing, false, Hardware, Some(&policy)));
         assert!(!admitted(&software, false, Hardware, Some(&policy)));
-        assert!(admitted(&software, true, Hardware, Some(&policy)));
         assert!(admitted(&crashing, false, Hardware, None));
         assert!(admitted(&software, false, Software, Some(&policy)));
         assert!(!admitted(&gpu, false, Software, Some(&policy)));
+        assert!(admitted(&software, true, Picked, Some(&policy)));
+        assert!(!admitted(&software, true, Hardware, Some(&policy)));
         assert!(!admitted(&software, true, Software, Some(&policy)));
+        assert!(admitted(&chosen, false, Picked, Some(&policy)));
+        assert!(!admitted(&chosen, false, Hardware, Some(&policy)));
+        assert!(!admitted(&gpu, false, Picked, Some(&policy)));
+        assert!(!admitted(&warp, false, Picked, Some(&policy)));
+        assert!(admitted(&warp, false, Software, Some(&policy)));
+        assert!(super::admitted(&device, false, Some(0x28e0), Picked, None));
+        assert!(!super::admitted(
+            &device,
+            false,
+            Some(0x28e0),
+            Hardware,
+            None
+        ));
+        assert!(!super::admitted(&device, false, None, Picked, None));
         assert_eq!(
             *policy.seen.lock(),
             [
                 ("GPU".to_owned(), false),
                 ("Crashing GPU".to_owned(), false),
-                ("llvmpipe".to_owned(), true),
                 ("llvmpipe".to_owned(), false),
+                ("llvmpipe".to_owned(), true),
+                ("Chosen GPU".to_owned(), false),
+                ("Chosen GPU".to_owned(), false),
             ]
         );
     }

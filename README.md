@@ -86,9 +86,11 @@ gpui-pre version goes.
   gives the backend options of each instance, such as the DX12 shader
   compiler. A DX12 instance that compiles with DXC is followed by one that
   compiles with FXC: wgpu hides an adapter without shader model 6.0 from an
-  instance with DXC. A window tries the hardware adapters of all groups
-  before a software one, so such an adapter goes before WARP of the DXC
-  instance. `WgpuContext::backend_groups_of` gives the groups of the given
+  instance with DXC. A window tries the adapter that the user picks, then
+  the other GPUs, then the software adapters, each kind across all groups.
+  So such an adapter keeps the pick of the user and goes before WARP of the
+  DXC instance. The shaders select between no two float constants, which
+  DXC makes doubles, and their tests check it. `WgpuContext::backend_groups_of` gives the groups of the given
   backends, so a probe finds an adapter as a window does.
 - Device loss recovery: the wgpu window renderer of macOS and Windows makes
   a new device after a lost one, and asks the next frame to build the scene
