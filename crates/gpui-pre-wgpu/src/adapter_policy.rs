@@ -25,6 +25,12 @@ pub trait AdapterPolicy: Send + Sync + 'static {
         false
     }
 
+    /// Tells whether `prefers` can be true for some adapter. When it is false and the
+    /// environment picks no adapter, a window skips its pass over the picked adapters.
+    fn prefers_any(&self) -> bool {
+        false
+    }
+
     /// The adapters of an instance of a window, in the order of their tries. The
     /// renderer calls it each time it lists them, before the tries.
     fn listed(&self, _adapters: &[wgpu::AdapterInfo]) {}

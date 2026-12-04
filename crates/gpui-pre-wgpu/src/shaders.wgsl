@@ -874,7 +874,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
 
             // Straight borders should start and end with a dash, so max_t is
             // reduced to cause this.
-            max_t -= select(0.0, dash_length, unrounded);
+            max_t -= dash_length * f32(unrounded);
             if (max_t >= 1.0) {
                 // Adjust dash gap to evenly divide max_t.
                 let dash_count = floor(max_t);
@@ -1244,7 +1244,7 @@ fn add_curve_winding(curve: PathCurve, center: vec2<f32>, winding: ptr<function,
     }
 
     if (min_x <= center.x && center.x < max_x) {
-        let direction = select(-1.0, 1.0, curve.p1.x > curve.p0.x);
+        let direction = f32(curve.p1.x > curve.p0.x) * 2.0 - 1.0;
         if (curve.p1.y <= center.y - 0.5) {
             (*winding).y -= curve.sign * direction;
         } else if (curve.p0.y < center.y + 0.5) {
