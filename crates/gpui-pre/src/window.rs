@@ -1200,6 +1200,10 @@ pub(crate) struct Frame {
     pub(crate) hitboxes: Vec<Hitbox>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
+    /// For each entity, the cached views and the views of deferred draws
+    /// whose draw in this frame accessed it. A notify of the entity renders
+    /// them again.
+    readers: FxHashMap<EntityId, SmallVec<[EntityId; 2]>>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursors: Vec<HitboxCursorRequest>,
@@ -1370,6 +1374,16 @@ impl Frame {
         self.painted_texts.push(text);
     }
 
+    /// Records that the draw of `view` in this frame accessed `entities`.
+    pub(crate) fn add_reader(&mut self, view: EntityId, entities: &FxHashSet<EntityId>) {
+        for entity in entities {
+            let readers = self.readers.entry(*entity).or_default();
+            if !readers.contains(&view) {
+                readers.push(view);
+            }
+        }
+    }
+
     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
         Frame {
             focus: None,
@@ -1382,6 +1396,7 @@ impl Frame {
             hitboxes: Vec::new(),
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
+            readers: FxHashMap::default(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
             cursors: Vec::new(),
@@ -1422,6 +1437,7 @@ impl Frame {
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
+        self.readers.clear();
         self.tab_stops.clear();
         self.focus = None;
         self.animating = false;
@@ -4618,11 +4634,18 @@ impl Window {
         cx.entities.restore_accessed(entities);
     }
 
+    /// Marks dirty each notified view and each view whose last draw
+    /// accessed a notified entity.
     fn invalidate_entities(&mut self) {
         let mut views = self.invalidator.take_views();
+        let readers = mem::take(&mut self.rendered_frame.readers);
         for entity in views.drain() {
             self.mark_view_dirty(entity);
+            for reader in readers.get(&entity).into_iter().flatten() {
+                self.mark_view_dirty(*reader);
+            }
         }
+        self.rendered_frame.readers = readers;
         self.invalidator.replace_views(views);
     }
 
@@ -5016,6 +5039,8 @@ impl Window {
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
+            self.next_frame
+                .add_reader(deferred_draw.current_view, &deferred_draw.accessed_entities);
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();

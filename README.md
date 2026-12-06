@@ -386,6 +386,16 @@ gpui-pre version goes.
   its last draw held. `App::is_building_frame` tells that a window builds
   a frame, from its layout until its focus listeners run, so an app can
   check its writes there.
+- Readers of an entity: a notify of an entity renders again each cached
+  view and each deferred draw whose last draw accessed it, in any pass. In
+  Zed's GPUI a cached view renders again only when it or a view below it
+  is notified, and the accesses of its draw only keep the window
+  subscribed ([#65952](https://github.com/zed-industries/zed/pull/65952)).
+  `App::isolated_reads` runs a closure in an access scope that stays out of
+  the enclosing one, and returns its accesses. `App::observe_entity_id`
+  observes an entity known only by its id. With both, an app computes a
+  value from entities inside a draw, and the draw depends only on the
+  value.
 - Menu key on macOS: the menu key of a PC keyboard, `kVK_ContextualMenu`,
   gives the key `menu`, as it does on Linux and Windows. Its characters
   name no key, so the key code tells it, as in Chromium and Firefox.

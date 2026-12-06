@@ -1498,6 +1498,37 @@ impl App {
         (result, self.entities.pop_access_scope())
     }
 
+    /// Runs `callback` and returns the entities that it read or updated.
+    /// The accesses stay out of the enclosing scope: a view that runs
+    /// `callback` in its draw does not render again when one of them is
+    /// notified. For a value that a view shows and that is computed from
+    /// other entities, so that the view depends only on the value.
+    pub fn isolated_reads<R>(
+        &mut self,
+        callback: impl FnOnce(&mut App) -> R,
+    ) -> (R, FxHashSet<EntityId>) {
+        self.entities.push_access_scope();
+        let result = callback(self);
+        (result, self.entities.pop_isolated_access_scope())
+    }
+
+    /// Calls `on_notify` after each notify of the entity `entity_id`, such
+    /// as an entity that [`Self::isolated_reads`] reports. The observer
+    /// starts after the current effects, so it misses a notify within them.
+    pub fn observe_entity_id(
+        &mut self,
+        entity_id: EntityId,
+        mut on_notify: impl FnMut(&mut App) + 'static,
+    ) -> Subscription {
+        self.new_observer(
+            entity_id,
+            Box::new(move |cx| {
+                on_notify(cx);
+                true
+            }),
+        )
+    }
+
     pub(crate) fn record_entities_accessed(
         &mut self,
         window_handle: AnyWindowHandle,
