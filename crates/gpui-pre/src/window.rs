@@ -1192,6 +1192,7 @@ pub(crate) struct Frame {
     pub(crate) window_active: bool,
     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
     accessed_element_states: Vec<(GlobalElementId, TypeId)>,
+    layout_nodes: Vec<LayoutId>,
     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
@@ -1238,6 +1239,7 @@ pub(crate) struct PrepaintStateIndex {
     deferred_draws_index: usize,
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
+    layout_nodes_index: usize,
     line_layout_index: LineLayoutIndex,
 }
 
@@ -1388,6 +1390,7 @@ impl Frame {
             window_active: false,
             element_states: FxHashMap::default(),
             accessed_element_states: Vec::new(),
+            layout_nodes: Vec::new(),
             mouse_listeners: Vec::new(),
             dispatch_tree,
             scene: Scene::default(),
@@ -1423,6 +1426,7 @@ impl Frame {
     pub(crate) fn clear(&mut self) {
         self.element_states.clear();
         self.accessed_element_states.clear();
+        self.layout_nodes.clear();
         self.mouse_listeners.clear();
         self.dispatch_tree.clear();
         self.scene.clear();
@@ -5099,6 +5103,7 @@ impl Window {
             deferred_draws_index: self.next_frame.deferred_draws.len(),
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
+            layout_nodes_index: self.next_frame.layout_nodes.len(),
             line_layout_index: self.text_system.layout_index(),
         }
     }
@@ -5131,6 +5136,13 @@ impl Window {
                 .iter()
                 .map(|(id, type_id)| (id.clone(), *type_id)),
         );
+        let layout_engine = self.layout_engine.as_mut().unwrap();
+        for &id in &self.rendered_frame.layout_nodes
+            [range.start.layout_nodes_index..range.end.layout_nodes_index]
+        {
+            layout_engine.keep_node(id);
+            self.next_frame.layout_nodes.push(id);
+        }
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
 
@@ -6531,13 +6543,15 @@ impl Window {
         let scale_factor = self.scale_factor();
 
         let scope = self.element_id_stack.hash();
-        self.layout_engine.as_mut().unwrap().request_layout(
+        let id = self.layout_engine.as_mut().unwrap().request_layout(
             scope,
             &style,
             rem_size,
             scale_factor,
             &cx.layout_id_buffer,
-        )
+        );
+        self.next_frame.layout_nodes.push(id);
+        id
     }
 
     /// Add a node to the layout tree for the current frame. Instead of taking a `Style` and children,
@@ -6621,7 +6635,7 @@ impl Window {
         let rem_size = self.rem_size();
         let scale_factor = self.scale_factor();
         let scope = self.element_id_stack.hash();
-        self.layout_engine.as_mut().unwrap().request_keyed_measure(
+        let id = self.layout_engine.as_mut().unwrap().request_keyed_measure(
             scope,
             style,
             rem_size,
@@ -6629,7 +6643,9 @@ impl Window {
             key,
             reuse,
             measure,
-        )
+        );
+        self.next_frame.layout_nodes.push(id);
+        id
     }
 
     /// Drops the layout nodes kept from earlier frames, so the next frame builds its

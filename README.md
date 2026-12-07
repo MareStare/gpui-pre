@@ -126,6 +126,9 @@ gpui-pre version goes.
   the drag area of a title bar, in the frames that reuse its paint. Tests
   run the hit test of the window control areas with
   `VisualTestContext::hit_test_window_control_area`.
+  It also keeps its layout nodes in the frames that reuse its prepaint, so
+  its next render measures only the text that changed. In Zed's GPUI it
+  loses them, and shapes all its text again.
 - Headless apps: the `headless` feature runs an app on the test platform
   in real time and draws each frame with the wgpu headless renderer.
   `Window::named_elements` gives each named element with its visible
