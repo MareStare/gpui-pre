@@ -799,4 +799,51 @@ mod tests {
             assert_eq!(renders(cx), [drawn; 4]);
         }
     }
+
+    struct Label;
+
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child("label")
+        }
+    }
+
+    struct LabelRoot(Entity<Label>);
+
+    impl Render for LabelRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let style = StyleRefinement::default().w(px(100.)).h(px(20.));
+            div().size_full().child(self.0.clone().cached(style))
+        }
+    }
+
+    /// The frames that reuse a cached view keep its layout, so its next render
+    /// measures no unchanged text.
+    #[crate::test]
+    fn test_a_reused_view_keeps_its_layout(cx: &mut TestAppContext) {
+        let label = cx.new(|_| Label);
+        let window = cx.open_window(size(px(800.), px(600.)), {
+            let label = label.clone();
+            move |_, _| LabelRoot(label)
+        });
+        let layout = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            let measure = |_: &mut LabelRoot, window: &mut Window, _: &mut Context<LabelRoot>| {
+                let texts = window.text_system().last_frame_wrapped_line_count();
+                (window.layout_node_count(), texts)
+            };
+            window.update(cx, measure).unwrap()
+        };
+        let (nodes, texts) = layout(cx);
+        assert!(texts > 0);
+        label.update(cx, |_, cx| cx.notify());
+        assert_eq!(layout(cx), (nodes, 0));
+
+        for _ in 0..3 {
+            window.update(cx, |_, _, cx| cx.notify()).unwrap();
+            assert_eq!(layout(cx), (nodes, 0));
+        }
+        label.update(cx, |_, cx| cx.notify());
+        assert_eq!(layout(cx), (nodes, 0));
+    }
 }
