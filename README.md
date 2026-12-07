@@ -413,6 +413,11 @@ gpui-pre version goes.
   with no desktop portal service and a portal with no file chooser
   backend. Other failures are `Uncategorized`.
   `TestAppContext::simulate_new_path_failure` fails a pending save dialog.
+- Bitmaps on the Windows clipboard: a BMP image of a clipboard item goes
+  there as a DIB, and as a PNG only when the item has no PNG image. Web
+  browsers see an image only when a DIB is there.
+  `App::write_to_clipboard_async` copies the large data of a DIB on a
+  background thread, and tells when the write fails.
 
 ## License
 

@@ -1,7 +1,8 @@
 use std::sync::LazyLock;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use collections::FxHashMap;
+use gpui_util::ResultExt;
 use itertools::Itertools;
 use windows::Win32::{
     Foundation::{HANDLE, HGLOBAL},
@@ -12,7 +13,7 @@ use windows::Win32::{
             SetClipboardData,
         },
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
-        Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
+        Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
     },
     UI::Shell::{DragQueryFileW, HDROP},
 };
@@ -23,6 +24,11 @@ use gpui::{
 };
 
 const DRAGDROP_GET_FILES_COUNT: u32 = 0xFFFFFFFF;
+
+/// The size of the `BITMAPFILEHEADER` of a BMP file. A DIB is a BMP file without it.
+const BMP_FILE_HEADER_SIZE: usize = 14;
+/// The size of a `BITMAPV5HEADER`.
+const BITMAP_V5_HEADER_SIZE: u32 = 124;
 
 static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal text hash")));
@@ -67,30 +73,25 @@ fn get_clipboard_data(format: u32) -> Option<LockedGlobal> {
     LockedGlobal::lock(global)
 }
 
-pub(crate) fn write_to_clipboard(item: ClipboardItem) {
-    let Some(_clip) = ClipboardGuard::open() else {
-        return;
-    };
+pub(crate) fn write_to_clipboard(item: ClipboardItem) -> Result<()> {
+    let _clip = ClipboardGuard::open()?;
 
-    let result: Result<()> = (|| {
-        unsafe { EmptyClipboard()? };
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::String(string) => write_string(string)?,
-                ClipboardEntry::Image(image) => write_image(image)?,
-                ClipboardEntry::ExternalPaths(_) => {}
-            }
+    unsafe { EmptyClipboard()? };
+    let has_png = item.entries().iter().any(
+        |entry| matches!(entry, ClipboardEntry::Image(image) if image.format == ImageFormat::Png),
+    );
+    for entry in item.entries() {
+        match entry {
+            ClipboardEntry::String(string) => write_string(string)?,
+            ClipboardEntry::Image(image) => write_image(image, has_png)?,
+            ClipboardEntry::ExternalPaths(_) => {}
         }
-        Ok(())
-    })();
-
-    if let Err(e) = result {
-        log::error!("Failed to write to clipboard: {e}");
     }
+    Ok(())
 }
 
 pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
-    let _clip = ClipboardGuard::open()?;
+    let _clip = ClipboardGuard::open().log_err()?;
 
     let mut entries = Vec::new();
     let mut have_text = false;
@@ -198,7 +199,11 @@ fn write_string(item: &ClipboardString) -> Result<()> {
     Ok(())
 }
 
-fn write_image(item: &Image) -> Result<()> {
+/// `has_png` tells that the clipboard item has a PNG image.
+fn write_image(item: &Image, has_png: bool) -> Result<()> {
+    if item.format == ImageFormat::Bmp {
+        write_dib(item.bytes())?;
+    }
     let native_format = match item.format {
         ImageFormat::Svg => Some(*CLIPBOARD_SVG_FORMAT),
         ImageFormat::Gif => Some(*CLIPBOARD_GIF_FORMAT),
@@ -212,12 +217,27 @@ fn write_image(item: &Image) -> Result<()> {
 
     // Also provide a PNG copy for broad compatibility.
     // SVG can't be rasterized by the image crate, so skip it.
-    if item.format != ImageFormat::Svg && native_format != Some(*CLIPBOARD_PNG_FORMAT) {
+    if item.format != ImageFormat::Svg && !has_png {
         if let Some(png_bytes) = convert_to_png(item.bytes(), item.format) {
             set_clipboard_bytes(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
         }
     }
     Ok(())
+}
+
+/// Writes a BMP file as a DIB. Windows makes the other DIB formats from it.
+fn write_dib(bmp: &[u8]) -> Result<()> {
+    let (_, dib) = bmp
+        .split_at_checked(BMP_FILE_HEADER_SIZE)
+        .context("the BMP file has no header")?;
+    let (header_size, _) = dib
+        .split_first_chunk()
+        .context("the BMP file has no DIB header")?;
+    let format = match u32::from_le_bytes(*header_size) {
+        BITMAP_V5_HEADER_SIZE => CF_DIBV5,
+        _ => CF_DIB,
+    };
+    set_clipboard_bytes(dib, format.0 as u32)
 }
 
 fn convert_to_png(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
@@ -345,14 +365,9 @@ fn gpui_to_image_format(value: ImageFormat) -> Option<image::ImageFormat> {
 struct ClipboardGuard;
 
 impl ClipboardGuard {
-    fn open() -> Option<Self> {
-        match unsafe { OpenClipboard(None) } {
-            Ok(()) => Some(Self),
-            Err(e) => {
-                log::error!("Failed to open clipboard: {e}");
-                None
-            }
-        }
+    fn open() -> Result<Self> {
+        unsafe { OpenClipboard(None) }.context("Failed to open clipboard")?;
+        Ok(Self)
     }
 }
 
@@ -396,7 +411,14 @@ impl Drop for LockedGlobal {
 }
 
 #[cfg(test)]
+pub(crate) fn read_dib_header_size(format: u32) -> Option<u32> {
+    let _clip = ClipboardGuard::open().ok()?;
+    let locked = get_clipboard_data(format)?;
+    Some(u32::from_le_bytes(*locked.as_bytes().first_chunk()?))
+}
+
+#[cfg(test)]
 pub(crate) fn read_raw_clipboard_text() -> Option<String> {
-    let _clip = ClipboardGuard::open()?;
+    let _clip = ClipboardGuard::open().ok()?;
     get_clipboard_string(CF_UNICODETEXT.0 as u32)
 }

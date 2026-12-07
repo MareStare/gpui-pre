@@ -1059,7 +1059,14 @@ impl Platform for WindowsPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        write_to_clipboard(item);
+        write_to_clipboard(item)
+            .context("Failed to write to clipboard")
+            .log_err();
+    }
+
+    fn write_to_clipboard_async(&self, item: ClipboardItem) -> Task<Result<()>> {
+        self.background_executor
+            .spawn(async move { write_to_clipboard(item) })
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
@@ -1953,13 +1960,14 @@ unsafe fn username_and_password(credential: &CREDENTIALW) -> Result<(String, Vec
 mod tests {
     use std::ffi::{OsStr, OsString};
 
-    use crate::clipboard::read_raw_clipboard_text;
+    use crate::clipboard::{read_dib_header_size, read_raw_clipboard_text};
     use crate::{read_from_clipboard, write_to_clipboard};
-    use gpui::ClipboardItem;
+    use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat};
     use windows::Win32::Security::Credentials::{
         CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
         CredWriteW,
     };
+    use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5};
     use windows::core::{PCWSTR, PWSTR};
 
     use super::{encode_restart_arguments, username_and_password};
@@ -2036,20 +2044,20 @@ mod tests {
     #[test]
     fn test_clipboard() {
         let item = ClipboardItem::new_string("你好，我是张小白".to_string());
-        write_to_clipboard(item.clone());
+        write_to_clipboard(item.clone()).unwrap();
         assert_eq!(read_from_clipboard(), Some(item));
 
         let item = ClipboardItem::new_string("12345".to_string());
-        write_to_clipboard(item.clone());
+        write_to_clipboard(item.clone()).unwrap();
         assert_eq!(read_from_clipboard(), Some(item));
 
         let item = ClipboardItem::new_string_with_json_metadata("abcdef".to_string(), vec![3, 4]);
-        write_to_clipboard(item.clone());
+        write_to_clipboard(item.clone()).unwrap();
         assert_eq!(read_from_clipboard(), Some(item));
 
         let item =
             ClipboardItem::new_string_with_json_metadata("before\0after".to_string(), vec![12]);
-        write_to_clipboard(item);
+        write_to_clipboard(item).unwrap();
         assert_eq!(
             read_from_clipboard(),
             Some(ClipboardItem::new_string_with_json_metadata(
@@ -2059,13 +2067,13 @@ mod tests {
         );
 
         let item = ClipboardItem::new_string_with_json_metadata("a\nb\nc".to_string(), vec![5]);
-        write_to_clipboard(item.clone());
+        write_to_clipboard(item.clone()).unwrap();
         assert_eq!(read_raw_clipboard_text().as_deref(), Some("a\r\nb\r\nc"));
         assert_eq!(read_from_clipboard(), Some(item));
 
         let item =
             ClipboardItem::new_string_with_json_metadata("a\r\nb\nc\rd".to_string(), vec![6]);
-        write_to_clipboard(item);
+        write_to_clipboard(item).unwrap();
         assert_eq!(read_raw_clipboard_text().as_deref(), Some("a\r\nb\r\nc\rd"));
         assert_eq!(
             read_from_clipboard(),
@@ -2074,5 +2082,33 @@ mod tests {
                 vec![6],
             )),
         );
+
+        let png = Image::from_bytes(ImageFormat::Png, b"\x89PNG\r\n\x1a\n".to_vec());
+        // One pixel under a `BITMAPV5HEADER`.
+        let mut bmp = vec![0; 14 + 124 + 4];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[10] = 14 + 124; // bfOffBits
+        bmp[14] = 124; // bV5Size
+        bmp[14 + 4] = 1; // bV5Width
+        bmp[14 + 8] = 1; // bV5Height
+        bmp[14 + 12] = 1; // bV5Planes
+        bmp[14 + 14] = 32; // bV5BitCount
+        bmp[14 + 56..14 + 60].copy_from_slice(b"BGRs"); // bV5CSType: LCS_sRGB
+        let bmp = Image::from_bytes(ImageFormat::Bmp, bmp);
+        write_to_clipboard(ClipboardItem {
+            entries: vec![
+                ClipboardEntry::Image(png.clone()),
+                ClipboardEntry::Image(bmp),
+            ],
+        })
+        .unwrap();
+        assert_eq!(read_dib_header_size(CF_DIBV5.0 as u32), Some(124));
+        assert_eq!(read_dib_header_size(CF_DIB.0 as u32), Some(40));
+        let read = read_from_clipboard().unwrap();
+        let [ClipboardEntry::Image(image)] = read.entries() else {
+            panic!("{read:?}");
+        };
+        assert_eq!(image.format, ImageFormat::Png);
+        assert!(image.bytes().starts_with(png.bytes()));
     }
 }
