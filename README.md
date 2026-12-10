@@ -423,6 +423,10 @@ gpui-pre version goes.
   browsers see an image only when a DIB is there.
   `App::write_to_clipboard_async` copies the large data of a DIB on a
   background thread, and tells when the write fails.
+- Pinch steps on Linux: the `delta` of a `PinchEvent` of Wayland and X11
+  is the ratio of the scale of the gesture to its scale at the previous
+  event, minus 1, as on Windows. A zoom that scales by `1 + delta` at each
+  event then follows the fingers.
 
 ## License
 

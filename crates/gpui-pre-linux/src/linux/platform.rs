@@ -1291,6 +1291,14 @@ pub(super) fn is_within_click_distance(a: Point<Pixels>, b: Point<Pixels>) -> bo
     diff.x.abs() <= DOUBLE_CLICK_DISTANCE && diff.y.abs() <= DOUBLE_CLICK_DISTANCE
 }
 
+/// The `PinchEvent::delta` of a pinch whose scale since its start goes from
+/// `previous` to `scale`. Wayland and X11 report the scale since the start
+/// of the gesture, and the delta scales the current zoom.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn pinch_delta(previous: f32, scale: f32) -> f32 {
+    scale / previous - 1.0
+}
+
 /// Creates an XKB context for keymaps supplied by Wayland or X11.
 ///
 /// Server keymaps are already resolved and need no local keyboard definitions.
@@ -1841,6 +1849,16 @@ mod tests {
             zero,
             Point::new(px(5.0), px(5.1))
         ),);
+    }
+
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    #[test]
+    fn the_steps_of_a_pinch_scale_by_the_scale_of_the_gesture() {
+        let scales = [1.0, 1.25, 1.5, 2.0, 0.5];
+        let zoom = scales.windows(2).fold(1.0, |zoom, pair| {
+            zoom * (1.0 + pinch_delta(pair[0], pair[1]))
+        });
+        assert!((zoom - 0.5_f32).abs() < 1e-6, "{zoom}");
     }
 
     #[cfg(any(feature = "wayland", feature = "x11"))]
