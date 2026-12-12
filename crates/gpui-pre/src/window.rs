@@ -4814,6 +4814,8 @@ impl Window {
             element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
             prompt_element = Some(element);
             self.prompt = Some(prompt);
+            // The elements of a prompt show their tooltips over it.
+            tooltip_element = self.prepaint_tooltip(cx);
         } else if let Some(active_drag) = cx.active_drag.take() {
             let mut element = active_drag.view.clone().into_any_element();
             let offset = self.mouse_position() - active_drag.cursor_offset;
@@ -4846,7 +4848,8 @@ impl Window {
             prompt_element.paint(self, cx);
         } else if let Some(mut drag_element) = active_drag_element {
             drag_element.paint(self, cx);
-        } else if let Some(mut tooltip_element) = tooltip_element {
+        }
+        if let Some(mut tooltip_element) = tooltip_element {
             tooltip_element.paint(self, cx);
         }
 

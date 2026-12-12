@@ -265,6 +265,8 @@ gpui-pre version goes.
   frame to areas, such as the cards of open popups. A tooltip shows only
   while the pointer is in one of them, so no tooltip of an element outside
   a popup covers it.
+- Tooltips in prompts: the elements of a prompt show their tooltips over
+  it.
 - Element opacity: `Window::element_opacity` gives the opacity that the
   current element draws with, in its prepaint and paint.
   `Window::with_element_opacity` multiplies the opacity of the elements

@@ -4829,9 +4829,9 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, Context, CursorStyle, Decorations, EmptyView,
-        GestureTuning, InputEvent, IntoElement, Keystroke, MouseMoveEvent, PlatformInput,
-        TestAppContext, Tiling, TouchEvent, TouchId, WindowHandle, canvas, deferred, size,
-        util::FluentBuilder as _,
+        EventEmitter, Focusable, GestureTuning, InputEvent, IntoElement, Keystroke, MouseMoveEvent,
+        PlatformInput, TestAppContext, Tiling, TouchEvent, TouchId, WindowHandle, canvas, deferred,
+        size, util::FluentBuilder as _,
     };
     use std::{cell::Cell, rc::Weak};
 
@@ -5729,6 +5729,51 @@ mod tests {
             .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY);
         let c = redraw(&mut test_app, window).expect("the tooltip of c shows");
         assert_eq!(c.center().x, px(120.));
+    }
+
+    /// A prompt that holds a bar of elements with tooltips.
+    struct TooltipPrompt {
+        bar: Entity<TooltipBar>,
+        focus_handle: FocusHandle,
+    }
+
+    impl EventEmitter<crate::PromptResponse> for TooltipPrompt {}
+
+    impl Focusable for TooltipPrompt {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus_handle.clone()
+        }
+    }
+
+    impl Render for TooltipPrompt {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.bar.clone())
+        }
+    }
+
+    #[test]
+    fn an_element_of_a_prompt_shows_its_tooltip() {
+        let mut test_app = TestAppContext::single();
+        let window: AnyWindowHandle = test_app.add_window(|_, _| EmptyView).into();
+        test_app
+            .update_window(window, |_, window, cx| {
+                cx.set_prompt_builder(|_, _, _, _, handle, window, cx| {
+                    let prompt = cx.new(|cx| TooltipPrompt {
+                        bar: cx.new(|_| TooltipBar::default()),
+                        focus_handle: cx.focus_handle(),
+                    });
+                    handle.with_view(prompt, window, cx)
+                });
+                let _response = window.prompt(crate::PromptLevel::Info, "title", None, &["Ok"], cx);
+            })
+            .unwrap();
+        redraw(&mut test_app, window);
+        hover(&mut test_app, window, point(px(55.), px(105.)));
+        test_app
+            .dispatcher
+            .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY);
+        let b = redraw(&mut test_app, window).expect("the tooltip of b shows over the prompt");
+        assert_eq!(b.center().x, px(70.));
     }
 
     #[test]
