@@ -6,6 +6,7 @@ mod cosmic_text_system;
 mod frame_failures;
 #[cfg(not(target_family = "wasm"))]
 mod gpu_memory;
+mod gpu_specs;
 #[cfg(not(target_family = "wasm"))]
 mod renderer_choice;
 mod startup_log;

@@ -165,6 +165,10 @@ gpui-pre version goes.
   `fdinfo` of the process, filtered by the PCI bus of the adapter, with no
   budget. The memory of an integrated GPU is system memory. The GL backend
   gives no reader.
+- GPU specs: `GpuSpecs` tells the graphics API of the renderer and whether
+  its GPU keeps its resources in system memory. The macOS windows and the
+  headless renderer give their specs too: the Metal device tells its name
+  and `hasUnifiedMemory`, Direct3D 11 tells `UnifiedMemoryArchitecture`.
 - Pen input on macOS and Linux: `Window::on_pen` gets each pen sample
   with its pressure and the proximity changes of the pen, before the
   mouse event of the same sample. macOS reads the tablet events of

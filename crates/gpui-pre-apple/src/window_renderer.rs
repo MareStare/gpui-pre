@@ -5,7 +5,7 @@
 use std::{ffi::c_void, ptr::NonNull, sync::Arc};
 
 use anyhow::Result;
-use gpui::{DevicePixels, GpuMemoryReader, PlatformAtlas, Scene, Size};
+use gpui::{DevicePixels, GpuMemoryReader, GpuSpecs, GraphicsApi, PlatformAtlas, Scene, Size};
 use gpui_wgpu::{NativeRenderer, TextContrast, WgpuWindowRenderer, WindowRenderer, wgpu};
 use objc2::rc::Retained;
 use objc2_quartz_core::CAMetalLayer;
@@ -35,6 +35,19 @@ impl NativeRenderer for MetalRenderer {
 
     fn gpu_memory_reader(&self) -> Option<GpuMemoryReader> {
         Some(gpui_wgpu::metal_reader(self.device().clone()))
+    }
+
+    fn gpu_specs(&self) -> Option<GpuSpecs> {
+        use objc2_metal::MTLDevice as _;
+        let device = self.device();
+        Some(GpuSpecs {
+            is_software_emulated: false,
+            device_name: device.name().to_string(),
+            driver_name: String::new(),
+            driver_info: String::new(),
+            api: Some(GraphicsApi::Metal),
+            unified_memory: device.hasUnifiedMemory(),
+        })
     }
 }
 

@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result};
 use gpui::{
     DevicePixels, GpuMemoryReader, GpuSpecs, PlatformAtlas, Scene, Size, WindowBackgroundAppearance,
 };
+use gpui_util::ResultExt as _;
 use gpui_wgpu::{NativeRenderer, TextContrast, WgpuWindowRenderer, WindowRenderer};
 use raw_window_handle as rwh;
 
@@ -31,6 +32,10 @@ impl NativeRenderer for DirectXRenderer {
 
     fn gpu_memory_reader(&self) -> Option<GpuMemoryReader> {
         DirectXRenderer::gpu_memory_reader(self)
+    }
+
+    fn gpu_specs(&self) -> Option<GpuSpecs> {
+        DirectXRenderer::gpu_specs(self).log_err()
     }
 }
 
@@ -76,7 +81,6 @@ pub(crate) trait WindowRendererExt {
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<gpui::PendingImage>;
-    fn gpu_specs(&self) -> Result<GpuSpecs>;
 }
 
 impl WindowRendererExt for Renderer {
@@ -104,16 +108,6 @@ impl WindowRendererExt for Renderer {
             Self::Native(renderer) => renderer
                 .render_to_image(scene, background_appearance)
                 .map(gpui::PendingImage::ready),
-        }
-    }
-
-    fn gpu_specs(&self) -> Result<GpuSpecs> {
-        match self {
-            Self::Wgpu { renderer, .. } => renderer
-                .renderer()
-                .gpu_specs()
-                .context("GPU resources released"),
-            Self::Native(renderer) => renderer.gpu_specs(),
         }
     }
 }

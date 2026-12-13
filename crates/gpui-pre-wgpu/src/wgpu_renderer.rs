@@ -1116,13 +1116,7 @@ impl WgpuRenderer {
     /// Returns `None` once GPU resources have been released by `destroy` or a pending
     /// device recovery.
     pub fn gpu_specs(&self) -> Option<GpuSpecs> {
-        let adapter_info = &self.core()?.adapter_info;
-        Some(GpuSpecs {
-            is_software_emulated: adapter_info.device_type == wgpu::DeviceType::Cpu,
-            device_name: adapter_info.name.clone(),
-            driver_name: adapter_info.driver.clone(),
-            driver_info: adapter_info.driver_info.clone(),
-        })
+        Some(crate::gpu_specs::of_adapter(&self.core()?.adapter_info))
     }
 
     /// Reads the memory of the process on the GPU of the renderer. `None` when the backend
@@ -2466,6 +2460,10 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
         self.core.gpu_memory.clone()
     }
 
+    fn gpu_specs(&self) -> Option<GpuSpecs> {
+        Some(crate::gpu_specs::of_adapter(&self.core.adapter_info))
+    }
+
     fn render_scene_to_pending_image(
         &mut self,
         scene: &Scene,
@@ -2702,7 +2700,7 @@ mod tests {
     const BLACK: [u8; 4] = [0, 0, 0, 255];
 
     #[test]
-    fn headless_renderer_reads_the_memory_of_its_gpu() -> anyhow::Result<()> {
+    fn headless_renderer_tells_its_gpu_and_its_memory() -> anyhow::Result<()> {
         use gpui::PlatformHeadlessRenderer as _;
         let mut renderer = WgpuHeadlessRenderer::new()?;
         let size = Size {
@@ -2719,6 +2717,9 @@ mod tests {
             memory.budget.is_none_or(|budget| budget >= memory.used),
             "{memory:?}"
         );
+        let specs = renderer.gpu_specs().expect("the renderer has a GPU");
+        assert!(!specs.device_name.is_empty(), "{specs:?}");
+        assert!(specs.api.is_some(), "{specs:?}");
         Ok(())
     }
 

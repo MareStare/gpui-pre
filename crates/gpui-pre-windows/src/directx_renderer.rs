@@ -887,11 +887,25 @@ impl DirectXRenderer {
             .context("Failed to get gpu driver info")
             .log_err()
             .unwrap_or("Unknown Driver".to_string());
+        let mut options = D3D11_FEATURE_DATA_D3D11_OPTIONS2::default();
+        // SAFETY: the out pointer and its size fit the feature.
+        let unified_memory = unsafe {
+            devices.device.CheckFeatureSupport(
+                D3D11_FEATURE_D3D11_OPTIONS2,
+                (&raw mut options).cast(),
+                size_of::<D3D11_FEATURE_DATA_D3D11_OPTIONS2>() as u32,
+            )
+        }
+        .context("Checking the memory architecture of the GPU")
+        .log_err()
+        .is_some_and(|()| options.UnifiedMemoryArchitecture.as_bool());
         Ok(GpuSpecs {
             is_software_emulated,
             device_name,
             driver_name,
             driver_info: driver_version,
+            api: Some(GraphicsApi::Direct3D11),
+            unified_memory,
         })
     }
 
