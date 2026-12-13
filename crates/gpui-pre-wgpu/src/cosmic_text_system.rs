@@ -1137,7 +1137,7 @@ mod tests {
         let text_system = Arc::new(gpui::TextSystem::new(platform_text_system.clone()));
         text_system.add_fonts(vec![
             Cow::Borrowed(LILEX),
-            Cow::Borrowed(include_bytes!("../../gpui/test_fonts/GpuiTestColor.ttf")),
+            Cow::Borrowed(include_bytes!("../../gpui-pre/test_fonts/GpuiTestColor.ttf")),
         ])?;
 
         let monochrome_id = platform_text_system.font_id(&gpui::font("Lilex"))?;

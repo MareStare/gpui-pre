@@ -936,7 +936,7 @@ mod tests {
                     "../../../assets/fonts/lilex/Lilex-Regular.ttf"
                 )),
                 std::borrow::Cow::Borrowed(include_bytes!(
-                    "../../gpui/test_fonts/GpuiTestColor.ttf"
+                    "../../gpui-pre/test_fonts/GpuiTestColor.ttf"
                 )),
             ])
             .unwrap();
