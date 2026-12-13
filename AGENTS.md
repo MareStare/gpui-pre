@@ -16,3 +16,7 @@
 2. Branch `upgrade/<new version>` from it. Pick each patch of `main` that mart still calls (`git log --no-merges upstream/<current version>..main`), with its later fixes folded in, so each patch is one commit.
 3. Drop a commit with a `(cherry picked from commit <sha>)` line when the new version holds that Zed commit.
 4. When mart moves to the upgrade branch, tag the head of `main` as `archive/<current version>`, so the commits that older mart commits pin stay reachable. Then point `main` at the upgrade branch and delete the branch.
+
+# Checks
+
+- Run `scripts/check.sh` on Linux, macOS and Windows before a patch lands.
