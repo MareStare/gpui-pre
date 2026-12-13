@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use gpui::{DevicePixels, GpuFailure, GpuMemoryReader, PlatformAtlas, Scene, Size};
+use gpui::{DevicePixels, GpuFailure, GpuMemoryReader, GpuSpecs, PlatformAtlas, Scene, Size};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::renderer_choice::wgpu_requested;
@@ -38,6 +38,9 @@ pub trait NativeRenderer {
     /// Reads the memory of the process on the GPU of the renderer. `None` when the
     /// renderer cannot tell it.
     fn gpu_memory_reader(&self) -> Option<GpuMemoryReader>;
+
+    /// The GPU of the renderer. `None` when the renderer cannot tell it.
+    fn gpu_specs(&self) -> Option<GpuSpecs>;
 }
 
 /// The renderer of a window: wgpu, or the native renderer of the platform.
@@ -125,6 +128,15 @@ impl<N: NativeRenderer> WindowRenderer<N> {
         match self {
             Self::Wgpu { renderer, .. } => renderer.renderer().gpu_memory_reader(),
             Self::Native(renderer) => renderer.gpu_memory_reader(),
+        }
+    }
+
+    /// The GPU of the renderer. `None` once the wgpu renderer released its GPU
+    /// resources.
+    pub fn gpu_specs(&self) -> Option<GpuSpecs> {
+        match self {
+            Self::Wgpu { renderer, .. } => renderer.renderer().gpu_specs(),
+            Self::Native(renderer) => renderer.gpu_specs(),
         }
     }
 

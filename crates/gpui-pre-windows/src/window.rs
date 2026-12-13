@@ -1137,7 +1137,7 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
-        self.state.renderer.borrow().gpu_specs().log_err()
+        self.state.renderer.borrow().gpu_specs()
     }
 
     fn gpu_failure(&self) -> Option<GpuFailure> {

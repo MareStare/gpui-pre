@@ -9,9 +9,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface, PaintedPath, PathCurve,
-    PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow,
-    Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+    AtlasTextureId, DevicePixels, GpuSpecs, GraphicsApi, MonochromeSprite, PaintSurface,
+    PaintedPath, PathCurve, PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch,
+    Quad, Scene, Shadow, Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth,
+    quad_depth_scale,
 };
 use gpui_util::ResultExt;
 use windows::Win32::Graphics::Direct3D11::{
@@ -33,7 +34,8 @@ use windows::{
                 D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_GREATER, D3D11_CPU_ACCESS_WRITE,
                 D3D11_CULL_NONE, D3D11_DEFAULT_STENCIL_READ_MASK, D3D11_DEFAULT_STENCIL_WRITE_MASK,
                 D3D11_DEPTH_STENCIL_DESC, D3D11_DEPTH_STENCILOP_DESC, D3D11_DEPTH_WRITE_MASK,
-                D3D11_DEPTH_WRITE_MASK_ALL, D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_FILL_SOLID,
+                D3D11_DEPTH_WRITE_MASK_ALL, D3D11_DEPTH_WRITE_MASK_ZERO,
+                D3D11_FEATURE_D3D11_OPTIONS2, D3D11_FEATURE_DATA_D3D11_OPTIONS2, D3D11_FILL_SOLID,
                 D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FLOAT32_MAX, D3D11_MAP_WRITE_DISCARD,
                 D3D11_RASTERIZER_DESC, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, D3D11_SAMPLER_DESC,
                 D3D11_STENCIL_OP_KEEP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE2D_DESC,
@@ -54,8 +56,8 @@ use windows::{
                 },
                 DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
-                IDXGISwapChain1,
+                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter1, IDXGIAdapter3, IDXGIDevice,
+                IDXGIFactory6, IDXGISwapChain1,
             },
         },
     },
@@ -905,16 +907,11 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    /// `None` while the renderer has no devices, or when the adapter is older than
-    /// DXGI 1.4.
-    pub(crate) fn gpu_memory_reader(&self) -> Option<GpuMemoryReader> {
-        let adapter = self
-            .devices
-            .as_ref()?
-            .adapter
-            .cast::<IDXGIAdapter3>()
-            .ok()?;
-        Some(gpui_wgpu::dxgi_reader(adapter))
+    /// The adapter of the renderer, which reports the memory of the process on the
+    /// GPU. `None` while the renderer has no devices, or when the adapter is older
+    /// than DXGI 1.4.
+    pub fn dxgi_adapter(&self) -> Option<IDXGIAdapter3> {
+        self.devices.as_ref()?.adapter.cast().ok()
     }
 
     /// Returns the specifications of the GPU used by this renderer.
@@ -944,11 +941,25 @@ impl D3D11Renderer {
             .context("Failed to get gpu driver info")
             .log_err()
             .unwrap_or("Unknown Driver".to_string());
+        let mut options = D3D11_FEATURE_DATA_D3D11_OPTIONS2::default();
+        // SAFETY: the out pointer and its size fit the feature.
+        let unified_memory = unsafe {
+            devices.device.CheckFeatureSupport(
+                D3D11_FEATURE_D3D11_OPTIONS2,
+                (&raw mut options).cast(),
+                size_of::<D3D11_FEATURE_DATA_D3D11_OPTIONS2>() as u32,
+            )
+        }
+        .context("Checking the memory architecture of the GPU")
+        .log_err()
+        .is_some_and(|()| options.UnifiedMemoryArchitecture.as_bool());
         Ok(GpuSpecs {
             is_software_emulated,
             device_name,
             driver_name,
             driver_info: driver_version,
+            api: Some(GraphicsApi::Direct3D11),
+            unified_memory,
         })
     }
 
