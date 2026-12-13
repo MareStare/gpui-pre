@@ -5,7 +5,9 @@
 use std::{num::NonZeroIsize, sync::Arc};
 
 use anyhow::{Context as _, Result};
-use gpui::{DevicePixels, GpuSpecs, PlatformAtlas, Scene, Size, WindowBackgroundAppearance};
+use gpui::{
+    DevicePixels, GpuMemoryReader, GpuSpecs, PlatformAtlas, Scene, Size, WindowBackgroundAppearance,
+};
 use gpui_wgpu::{NativeRenderer, TextContrast, WgpuWindowRenderer, WindowRenderer};
 use raw_window_handle as rwh;
 
@@ -25,6 +27,10 @@ impl NativeRenderer for DirectXRenderer {
 
     fn resize(&mut self, size: Size<DevicePixels>) -> Result<()> {
         DirectXRenderer::resize(self, size)
+    }
+
+    fn gpu_memory_reader(&self) -> Option<GpuMemoryReader> {
+        DirectXRenderer::gpu_memory_reader(self)
     }
 }
 

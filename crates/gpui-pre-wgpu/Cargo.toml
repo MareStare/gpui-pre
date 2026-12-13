@@ -173,6 +173,22 @@ features = ["wgsl-in"]
 [dev-dependencies.unicode-script]
 version = "0.5.9"
 
+[target.'cfg(any(windows, target_os = "linux", target_os = "freebsd"))'.dependencies.ash]
+version = "0.38"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Win32_Graphics_Dxgi"]
+default-features = false
+
+[target.'cfg(target_vendor = "apple")'.dependencies.objc2]
+version = "0.6"
+
+[target.'cfg(target_vendor = "apple")'.dependencies.objc2-metal]
+version = "0.3.2"
+features = ["MTLDevice"]
+default-features = false
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wgpu]
 version = "30.0.1"
 features = [

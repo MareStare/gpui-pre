@@ -155,6 +155,15 @@ gpui-pre version goes.
   polls the device without a wait: a poll that waits holds a lock that
   the present of a frame on the UI thread needs. DirectX reads the image
   inside the call.
+- GPU memory: `Window::gpu_memory_reader` gives a `GpuMemoryReader` of the
+  adapter that draws the window, and the headless renderer gives one too.
+  Each read on any thread asks the driver for the memory of the process on
+  that adapter and its budget: DXGI on DX12 and Direct3D 11,
+  `VK_EXT_memory_budget` on Vulkan, and the Metal device on macOS. On
+  Linux, a Vulkan driver without the extension falls back to the DRM
+  `fdinfo` of the process, filtered by the PCI bus of the adapter, with no
+  budget. The memory of an integrated GPU is system memory. The GL backend
+  gives no reader.
 - Pen input on macOS and Linux: `Window::on_pen` gets each pen sample
   with its pressure and the proximity changes of the pen, before the
   mouse event of the same sample. macOS reads the tablet events of

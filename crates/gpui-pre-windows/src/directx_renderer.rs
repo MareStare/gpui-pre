@@ -849,6 +849,18 @@ impl DirectXRenderer {
         Ok(())
     }
 
+    /// `None` while the renderer has no devices, or when the adapter is older than
+    /// DXGI 1.4.
+    pub(crate) fn gpu_memory_reader(&self) -> Option<GpuMemoryReader> {
+        let adapter = self
+            .devices
+            .as_ref()?
+            .adapter
+            .cast::<IDXGIAdapter3>()
+            .ok()?;
+        Some(gpui_wgpu::dxgi_reader(adapter))
+    }
+
     pub(crate) fn gpu_specs(&self) -> Result<GpuSpecs> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let desc = unsafe { devices.adapter.GetDesc1() }?;
