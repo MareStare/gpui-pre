@@ -1,16 +1,16 @@
 [package]
 name = "gpui-pre-apple"
-version = "0.3.15"
+version = "0.3.16"
 edition = { workspace = true }
 publish = true
 license = "Apache-2.0"
-description = "Zed's `gpui_apple` crate (gpui-pre snapshot of zed@a36d485)"
+description = "Zed's `gpui_apple` crate (gpui-pre snapshot of zed@344bcda)"
 repository = "https://github.com/zed-industries/zed"
 
 [package.metadata.gpui-pre]
 zed-crate = "gpui_apple"
 zed-version = "0.1.0"
-zed-rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4"
+zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
 
 [lib]
 path = "src/gpui_apple.rs"
@@ -36,7 +36,6 @@ gpui = { workspace = true }
 anyhow = { workspace = true }
 async-task = { workspace = true }
 block2 = { workspace = true }
-collections = { workspace = true }
 core-foundation = { workspace = true }
 core-foundation-sys = { workspace = true }
 core-graphics = { workspace = true }
@@ -53,7 +52,7 @@ mach2 = { workspace = true }
 objc2 = { workspace = true }
 objc2-core-foundation = { workspace = true, features = ["std", "CFData", "CFDictionary", "CFString", "CFNumber", "CFBase", "CFCGTypes"] }
 objc2-core-graphics = { workspace = true, features = ["CGColorSpace"] }
-objc2-core-text = { workspace = true, optional = true }
+objc2-core-text = { workspace = true, optional = true, features = ["CTParagraphStyle"] }
 objc2-core-video = { workspace = true, features = [
     "CVPixelBuffer",
     "CVMetalTexture",
@@ -66,6 +65,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2",
     "dispatch2",
+    "objc2-core-foundation",
     "MTLAllocation",
     "MTLBlitCommandEncoder",
     "MTLBuffer",
